@@ -67,6 +67,25 @@ export function liveAgentsText(list, { now = Date.now(), userName = 'The user' }
   return `Agents (your background helpers, newest first; ids are for tell_agent, stop_agent, answer_agent and agent_report):\n${shown.map(line).join('\n')}`;
 }
 
+// Saving an agent's state: saves for the same file run one after another (the last call is written last, so the file
+// always ends with the latest state), and each write goes to a temp file that is then renamed, so a reader or a crash
+// never sees half a file.
+const saveChains = new Map(); // file -> the promise of the last queued write
+let saveSeq = 0;
+export function writeAgentState(file, obj) {
+  const text = JSON.stringify(obj, null, 2); // snapshot now, at call time
+  const prev = saveChains.get(file) ?? Promise.resolve();
+  const run = prev.then(async () => {
+    const tmp = `${file}.${process.pid}.${++saveSeq}.tmp`;
+    try { await fs.promises.writeFile(tmp, text); await fs.promises.rename(tmp, file); }
+    catch (e) { await fs.promises.rm(tmp, { force: true }).catch(() => {}); throw e; }
+  });
+  const tail = run.catch(() => {});
+  saveChains.set(file, tail);
+  tail.then(() => { if (saveChains.get(file) === tail) saveChains.delete(file); });
+  return run;
+}
+
 // ---------- the inbox: news the chat hasn't passed on yet ----------
 /** Untold news (asks first, then oldest first). old: it ended before this launch, so it's only mentioned when they
  *  next talk, never announced. Agents from before `told` existed count as told. */
@@ -264,7 +283,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   const update = (a) => { if (pending.has(a.id)) return; pending.set(a.id, setTimeout(() => { pending.delete(a.id); if (agents.get(a.id) === a) tell('update', a); }, 300)); };
   const saveState = (a) => {
     const { workFrom, ...keep } = a;
-    return fs.promises.writeFile(path.join(a.dir, '.agent.json'), JSON.stringify({ ...keep, workMs: pub(a).workMs }, null, 2)).catch((e) => log('agent_save', { id: a.id, error: String(e.message) }));
+    return writeAgentState(path.join(a.dir, '.agent.json'), { ...keep, workMs: pub(a).workMs }).catch((e) => log('agent_save', { id: a.id, error: String(e.message) }));
   };
   const stamp = (t) => `${dayOf(new Date(t))} ${clockOf(new Date(t))}`;
   async function record(a) {

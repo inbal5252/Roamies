@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
-import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent } from '../agents.mjs';
+import { AGENT_TYPES, SCREEN_TOOLS, agentNews, agentSystem, canNudge, checkFinish, createAgents, folderName, holdAfterLaunch, liveAgentsText, newsDesk, newsText, toolsFor, wantsAgent, writeAgentState } from '../agents.mjs';
 import { checkLink, checkOpen, checkRead, checkWrite } from '../safety.mjs';
 
 const day = new Date(2026, 10, 13, 14, 5);
@@ -692,6 +692,23 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(mgr.get(m3.id).state, 'waiting');
   assert.equal(mgr.get(m3.id).told, false, 'old behaviour falls through');
   mgr.stopAll();
+}
+
+{ // saves never interleave: a big state then a small one, not awaited, always leaves a whole file with the latest state
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-save-'));
+  const file = path.join(dir, '.agent.json');
+  const big = { n: 1, blob: 'x'.repeat(5_000_000) };
+  const p1 = writeAgentState(file, big);
+  const p2 = writeAgentState(file, { n: 2 });
+  const p3 = writeAgentState(file, { n: 3, tail: 'end' });
+  await Promise.all([p1, p2, p3]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { n: 3, tail: 'end' }, 'latest state wins, file parses');
+  assert.deepEqual(fs.readdirSync(dir), ['.agent.json'], 'no temp files left behind');
+  // a failing write rejects for its caller but does not block later saves
+  const bad = writeAgentState(path.join(dir, 'nope', 'x.json'), { a: 1 });
+  await assert.rejects(bad);
+  await writeAgentState(file, { n: 4 });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).n, 4);
 }
 
 console.log('agents tests: passed');
