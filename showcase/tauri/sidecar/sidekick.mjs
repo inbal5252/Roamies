@@ -7,7 +7,7 @@
 import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
-import { createCamera } from './camera.mjs';
+import { createCamera, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from './camera.mjs';
 import { createCoach, intervalFromConfig } from './coach.mjs';
 import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
 import { liveDeclarations, runLiveTool } from './livetools.mjs';
@@ -148,6 +148,7 @@ const DEFAULTS = {
   notch: 'off', // where I appear: 'off' (beside the cursor, default), 'drop' (the capsule) or 'spread' (a Mac's notch; see notchMode)
   onboarded: false, onboardStep: 0, filesAsked: false, keys: DEFAULT_KEYS, muteWhileTalking: true, volume: 100, autoListen: false, listenEvery: false, listenSecs: 8, lite: false, wakeWord: false, setupVersion: 0, size: 'default', look: 'classic', introDone: false,
   replies: 'text', // 'voice': spoken (with Fish Audio or Gemini) as well as shown
+  cameraPreview: true, cameraPreviewCorner: 'bottom-left', cameraPreviewSize: 'medium', // the camera's self-view on screen (camera.mjs previewSettings)
   keepReplies: false, // replies, and the card, stay on screen until clicked away or Esc (#213)
   speechLang: 'auto', // the language talking is recognised in (macOS): 'auto' follows the Mac's language list, or a locale like 'ar-SA'
   tts: 'fish', // which one speaks: 'fish' (Fish Audio), 'gemini' or 'voicestudio' (the VoiceStudio app on this computer)
@@ -705,6 +706,7 @@ const userName = USER_NAME;
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
 // The camera: off at every start, on only by its button (panel or floating UI), off again when idle (camera.mjs).
+const previewUi = () => ui({ kind: 'camera_preview', ...previewSettings(config) });
 const camera = createCamera({ ui, changed: () => { panel(); liveChat.sync(); } });
 // Guide mode (coach.mjs): off at every start; looks and points only; ends by itself after its caps.
 let coachShotFn = async () => null, frontFn = async () => null;
@@ -2542,7 +2544,7 @@ function panelState() {
     commitments: openCommitments().map((c) => ({ id: c.id, text: c.text, due: c.due ?? null, when: c.due ? `${fmtWhen(c.due)}${c.repeat ? ` · repeats ${repeatLabel(c.repeat)}` : ''}` : '', overdue: !!(c.due && c.due < Date.now()), repeat: c.repeat ?? null })),
     look: config.look ?? 'classic', looks: LOOKS.map(([id, label]) => [id, label]), name: lookName(),
     size: sizeNow(), sizes: SIZES,
-    replies: VOICE_ON() ? 'voice' : 'text', keepReplies: !!config.keepReplies, tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
+    replies: VOICE_ON() ? 'voice' : 'text', keepReplies: !!config.keepReplies, cameraPreview: previewSettings(config), tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishLongModel: config.fishLongModel, fishLongAfter: config.fishLongAfter, fishLongAfters: FISH_LONG_AFTERS, fishLongApp: !!config.fishLongApp, fishVoice: config.fishVoices?.[config.look] ?? null, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared', keyLost: { fish: keyLost.fish && !hasVoiceKey('fish'), gemini: keyLost.gemini && !hasVoiceKey('gemini') },
     geminiLiveVoice: onLiveModel() ? config.geminiLiveVoice || LIVE_DEFAULT_VOICE : null, // set only while a Gemini Live model is the chat model
@@ -2963,6 +2965,12 @@ async function onMenu(id, via) {
   else if (id === 'mutetalk') { config.muteWhileTalking = config.muteWhileTalking === false; saveConfig(); voiceConfig(); menu(); }
   else if (id === 'autolisten') { config.autoListen = !config.autoListen; saveConfig(); menu(); }
   else if (id === 'keepreplies') { config.keepReplies = !config.keepReplies; saveConfig(); ui({ kind: 'keep_replies', on: config.keepReplies }); menu(); }
+  else if (id === 'campreview' || id.startsWith('campreviewcorner:') || id.startsWith('campreviewsize:')) {
+    if (id === 'campreview') config.cameraPreview = config.cameraPreview === false;
+    else if (id.startsWith('campreviewcorner:') && PREVIEW_CORNERS.includes(id.slice(17))) config.cameraPreviewCorner = id.slice(17);
+    else if (id.startsWith('campreviewsize:') && Object.hasOwn(PREVIEW_SIZES, id.slice(15))) config.cameraPreviewSize = id.slice(15);
+    saveConfig(); previewUi(); menu();
+  }
   else if (id === 'liveaudio') { config.liveAudio = config.liveAudio === false; saveConfig(); menu(); }
   else if (id === 'livetranscript') { config.liveTranscript = config.liveTranscript === false; saveConfig(); menu(); }
   else if (id === 'livevoice') { config.liveVoice = !config.liveVoice; if (!config.liveVoice) endLive('off'); saveConfig(); agentStale = true; menu(); }
@@ -3224,6 +3232,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     notchUi();
     ui({ kind: 'size', size: sizeNow() });
     ui({ kind: 'look', look: config.look ?? 'classic' });
+    previewUi();
     ui({ kind: 'camera', on: false }); // a page that outlived the last sidecar lets go of the camera
     ui({ kind: 'coach', on: false });
     if (config.avatarPin) ui({ kind: 'avatar_pin', ...config.avatarPin }); // pinned before a restart: back where they left it

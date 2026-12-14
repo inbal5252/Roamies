@@ -463,6 +463,7 @@ body .px::before { clip-path: none; border-radius: calc(var(--radius) - 1px); co
 .quick button:disabled { color: var(--ink-3); cursor: default; }
 .quick button svg { width: 14px; }
 .quick .cam.on { color: var(--danger); }
+.quick .cam-pv-btn[aria-pressed="false"] { color: var(--ink-3); }
 .cam-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); animation: cam-pulse 1.6s ease-in-out infinite; }
 @keyframes cam-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .cam-dot { animation: none; } }
