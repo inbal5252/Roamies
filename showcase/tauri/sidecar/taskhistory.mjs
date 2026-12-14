@@ -103,11 +103,13 @@ async function load(id) {
 }
 
 export async function getTask(taskId) {
+  await flushTaskHistory();
   const r = await load(String(taskId));
   return r ? { ...r.task, events: r.events } : null;
 }
 
 export async function listTasks({ workspaceId, limit = 20 } = {}) {
+  await flushTaskHistory();
   let names; try { names = (await fs.readdir(DIR)).filter((n) => n.endsWith('.jsonl')).sort().reverse(); } catch { return []; }
   const out = [];
   for (const n of names) {
