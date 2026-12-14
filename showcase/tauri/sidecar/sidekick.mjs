@@ -81,7 +81,8 @@ import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
-import { startTask, finishTask, setCurrentTask, logCurrent, logEvent, taskStatus, sweepStale } from './taskhistory.mjs';
+import { startTask, finishTask, setCurrentTask, logCurrent, logEvent, taskStatus, sweepStale, listTasks } from './taskhistory.mjs';
+import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals } from './approvals.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
 import { createMissions, deliveryText, isMissionStop } from './mission.mjs';
@@ -863,7 +864,22 @@ function liveHeardHook(heard) {
   } catch { /* never breaks the turn */ }
 }
 tools.push(...agents.tools);
-tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowActions, words: () => turnWords, crew: () => crewNow(), wsId: () => wsId(), userName }));
+// Health (health.mjs): the inputs come from what the app already knows (which models are signed in or limited, never key values).
+// Used by check_health, the mission preflight and the diagnostics file; every piece is optional, so one failing read never hides the rest.
+async function collectHealth() {
+  const t = Date.now(), got = async (fn, fallback) => { try { return await fn(); } catch { return fallback; } };
+  const models = await got(() => chainOrder().map((p) => { const i = limits.infoFor(p); return { spec: p.spec, label: `${PROVIDER_LABELS[p.provider] ?? p.provider} ${modelName(p.model)}`, signedIn: !!signedIn.get(p.provider), limited: !!i, until: i?.until, why: i ? becauseOf(i.kind) : undefined }; }), []);
+  const connections = await got(() => mcp.status(), []);
+  const list = await got(() => agents.list(), []);
+  const mission = await got(() => missions.current(), null);
+  const recentErrors = await got(async () => summarizeTasks(await listTasks({ limit: 20 }), t), null);
+  return checkHealth({ models, connections, agents: list, mission, recentErrors, now: t });
+}
+// The Health part of the diagnostics file: the spoken summary, then every item. Never throws.
+async function healthReport() {
+  try { const h = await collectHealth(); return [h.spoken, ...h.items.map((i) => `- ${i.status} (${i.area}) ${i.name}: ${i.detail}${i.fix ? ` ${i.fix}` : ''}`)].join('\n'); } catch (e) { return `(the health check failed: ${String(e?.message ?? e)})`; }
+}
+tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowActions, words: () => turnWords, crew: () => crewNow(), wsId: () => wsId(), userName, health: () => collectHealth() }));
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
@@ -2538,7 +2554,7 @@ async function saveDiagnostics() {
       update: { available: update.available, result: update.result }, onboarded: config.onboarded, look: config.look, size: config.size,
     };
     const sections = [
-      ['System', system], ['Roamies', app], ['Screens, tray, panel, helpers and permissions (from the app)', shellOut],
+      ['System', system], ['Roamies', app], ['Health', await healthReport()], ['Screens, tray, panel, helpers and permissions (from the app)', shellOut],
       ...(audioText ? [['Audio devices (from the system)', audioText]] : []),
       ['Settings (secrets and names removed)', scrubConfig(savedConfig())],
       ['Agent log (sidekick.log)', await tail(path.join(gg, 'sidekick.log'), 400_000)],

@@ -1474,7 +1474,13 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
 // Mission tools (mission.mjs): start, stop and ask about the one long mission. They only call `missions`; nothing here plans or
 // launches agents. Refusals come back as the tool's text (not a throw) so the chat just tells the user why.
 // missions: the createMissions object; words(): what the user said this turn; crew(): the active crew; wsId(): the workspace id.
-export function createMissionTools({ missions, allowActions = () => false, words = () => '', crew = () => [], wsId = () => undefined, userName = 'the user' }) {
+export function createMissionTools({ missions, allowActions = () => false, words = () => '', crew = () => [], wsId = () => undefined, userName = 'the user', health = null, healthTimeoutMs = 4000 }) {
+  // health() -> checkHealth's result (injected). Never throws and never waits longer than healthTimeoutMs.
+  const checkNow = () => {
+    let timer;
+    const cut = new Promise((_, no) => { timer = setTimeout(() => no(new Error('the health check took too long')), healthTimeoutMs); });
+    return Promise.race([Promise.resolve().then(() => health()), cut]).finally(() => clearTimeout(timer));
+  };
   const short = (t, n = 70) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
   return [
     {
@@ -1485,6 +1491,10 @@ export function createMissionTools({ missions, allowActions = () => false, words
         try {
           if (missions.current()) return `Not started: a mission is already running. ${userName} can say "stop the mission" first.`;
           if (!allowActions()) return `Not started: missions need "Allow File Edits & Commands" switched on, and it is off. Tell ${userName} where to turn it on.`;
+          if (health) { // no model signed in: say so now instead of failing inside the orchestrator (a failed check never blocks)
+            const down = await checkNow().then((h) => (h?.items ?? []).find((i) => i.area === 'model' && i.status === 'down'), () => null);
+            if (down) return `Not started: ${down.detail} ${down.fix}`.trim();
+          }
           const said = String(words() ?? '').trim() || String(objective);
           if (!teamWorthy(said, { crew: crew() })) return 'Not started: this looks small enough to do right now without a team of agents. Do it yourself or answer directly.';
           const r = missions.start(String(objective), { workspaceId: wsId() });
@@ -1511,6 +1521,18 @@ export function createMissionTools({ missions, allowActions = () => false, words
           const tok = (m.tokens?.in ?? 0) + (m.tokens?.out ?? 0);
           return `The mission "${short(m.objective, 60)}" is ${m.status}: ${steps}, running for ${mins} minute${mins === 1 ? '' : 's'}${tok ? `, about ${tok.toLocaleString('en-US')} tokens` : ''}.${ok}`;
         } catch (e) { return `Could not read the mission: ${String(e?.message ?? e)}`; }
+      },
+    },
+    {
+      name: 'check_health', description: 'Check whether Roamies is working: the AI model, connections, agents, the mission and recent tasks. Say the result plainly.',
+      parameters: z.object({}),
+      execute: async () => {
+        if (!health) return 'The health check is not available right now.';
+        try {
+          const h = await checkNow();
+          const lines = (h.items ?? []).filter((i) => i.status !== 'ok').slice(0, 5).map((i) => `- ${i.status}: ${i.name}: ${i.detail}${i.fix ? ` ${i.fix}` : ''}`);
+          return [String(h.spoken || 'Everything looks fine.'), ...lines].join('\n');
+        } catch (e) { return `I could not check: ${String(e?.message ?? e)}`; }
       },
     },
   ];

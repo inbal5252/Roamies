@@ -135,11 +135,17 @@ assert.match(src, /\$\{wsNote\(\)\}\$\{missionLine\(\)\}/);
 // ---- the three tools are offered to Live, and the declarations stay under the cap
 {
   const i = LIVE_PRIORITY.indexOf('agent_report');
-  assert.deepEqual(LIVE_PRIORITY.slice(i + 1, i + 4), ['start_mission', 'stop_mission', 'mission_status']);
+  assert.deepEqual(LIVE_PRIORITY.slice(i + 1, i + 5), ['start_mission', 'stop_mission', 'mission_status', 'check_health']);
   assert.equal(new Set(LIVE_PRIORITY).size, LIVE_PRIORITY.length, 'no duplicates');
   const { tools } = await import('./prefix-fixture.mjs');
-  for (const n of ['start_mission', 'stop_mission', 'mission_status']) assert.ok(tools.some((t) => t.name === n), `${n} is registered`);
+  for (const n of ['start_mission', 'stop_mission', 'mission_status', 'check_health']) assert.ok(tools.some((t) => t.name === n), `${n} is registered`);
   assert.ok(tools.length + 20 < MAX_DECLARATIONS && LIVE_PRIORITY.length < MAX_DECLARATIONS, `${tools.length} tools, ${LIVE_PRIORITY.length} named: far below ${MAX_DECLARATIONS}`);
 }
+
+// ---- health: the same check feeds check_health, the mission preflight and the diagnostics file
+assert.match(src, /userName, health: \(\) => collectHealth\(\) \}\)\);/);
+assert.match(src, /\['Health', await healthReport\(\)\]/);
+assert.match(src, /import \{ checkHealth, summarizeTasks \} from '\.\/health\.mjs';/);
+assert.match(section('async function healthReport()', 'tools.push(...createMissionTools'), /catch \(e\) \{ return `\(the health check failed/, 'a failing check cannot break the diagnostics file');
 
 console.log('missionwiring tests: passed');

@@ -35,7 +35,7 @@ export function summarizeTasks(tasks, now = Date.now()) {
 
 /**
  * checkHealth({ models, connections, agents, mission, recentErrors, now }) -> { at, ok, items, spoken }
- *  models: [{ spec, label, signedIn, limited, until? }]   the chat models (never key values)
+ *  models: [{ spec, label, signedIn, limited, until?, why? }]   the chat models (never key values)
  *  connections: mcp.status() rows   agents: agents.list() (a waiting one carries waitSince)   mission: missions.current()
  *  recentErrors: { failed, checked, stale } (see summarizeTasks)   items: { area, name, status: ok|warn|down, detail, fix }
  */
@@ -53,7 +53,8 @@ export function checkHealth(input = {}) {
       const name = m.label || m.spec || 'AI model';
       if (m.limited) {
         const when = Number.isFinite(m.until) ? untilWords(m.until, t) : '';
-        add('model', name, 'warn', when ? `${name} has hit its limit and should be back around ${when}` : `${name} has hit its limit and I do not know when it comes back`, 'Wait for it to reset, or switch to another model in settings.');
+        const base = m.why ? `${name} cannot be used right now because ${safe(m.why, 60)}` : `${name} has hit its limit`;
+        add('model', name, 'warn', when ? `${base} and should be back around ${when}` : `${base} and I do not know when it comes back`, 'Wait for it to reset, or switch to another model in settings.');
       } else add('model', name, 'ok', `${name} is signed in and working`);
     }
   });

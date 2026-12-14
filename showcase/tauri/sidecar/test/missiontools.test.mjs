@@ -16,7 +16,7 @@ const run = (tools, name, args = {}) => tools.find((t) => t.name === name).execu
 // names and schemas
 {
   const tools = createMissionTools({ missions: {} });
-  assert.deepEqual(tools.map((t) => t.name), ['start_mission', 'stop_mission', 'mission_status']);
+  assert.deepEqual(tools.map((t) => t.name), ['start_mission', 'stop_mission', 'mission_status', 'check_health']);
   for (const t of tools) { assert.ok(t.description.length < 300, `${t.name}: short description`); assert.equal(typeof t.execute, 'function'); assert.ok(t.parameters?.safeParse); }
   assert.equal(tools[0].parameters.safeParse({ objective: 'short' }).success, false, 'objective needs some substance');
   assert.equal(tools[0].parameters.safeParse({ objective: BIG }).success, true);
@@ -77,6 +77,35 @@ const run = (tools, name, args = {}) => tools.find((t) => t.name === name).execu
   assert.equal(await run(tools, 'stop_mission'), 'Stopping the mission.');
   await new Promise((r) => setTimeout(r, 20));
   assert.equal(missions.current(), null, 'stopped');
+}
+
+// check_health, and the preflight in start_mission (a mission never starts with no model to run it)
+{
+  const calls = [];
+  const missions = { current: () => null, start: (...a) => { calls.push(a); return { id: 'm-1', status: 'planning' }; }, stop: () => false };
+  const mk = (health) => createMissionTools({ missions, allowActions: () => true, words: () => BIG, crew: () => [], userName: 'Alex', health });
+  const item = (status, name, detail, fix = 'Do the thing.', area = 'connection') => ({ area, name, status, detail, fix });
+  const down = { ok: false, spoken: 'No AI model is signed in. Sign in or add an API key in settings.', items: [item('down', 'AI model', 'No AI model is signed in.', 'Sign in or add an API key in settings.', 'model')] };
+  const r = await run(mk(async () => down), 'start_mission', { objective: BIG });
+  assert.match(r, /^Not started: .*Sign in or add an API key in settings\./); assert.equal(calls.length, 0, 'the orchestrator is never reached');
+  // a warning (limited model, broken connection) does not block; a health check that throws never blocks
+  const warn = { ok: false, spoken: 'x', items: [item('warn', 'Claude', 'Claude hit its limit.', 'Wait.', 'model')] };
+  assert.match(await run(mk(() => warn), 'start_mission', { objective: BIG }), /^Started:/); assert.equal(calls.length, 1);
+  assert.match(await run(mk(() => { throw new Error('boom'); }), 'start_mission', { objective: BIG }), /^Started:/);
+  const slow = createMissionTools({ missions, allowActions: () => true, words: () => BIG, crew: () => [], health: () => new Promise(() => {}), healthTimeoutMs: 20 });
+  assert.match(await run(slow, 'start_mission', { objective: BIG }), /^Started:/, 'a health check that never answers cannot stall a mission start');
+  assert.match(await run(slow, 'check_health'), /could not check/i);
+  assert.equal(calls.length, 3);
+  // the tool: the spoken line plus at most 5 item lines
+  const items = Array.from({ length: 8 }, (_, i) => item(i < 2 ? 'down' : 'warn', `Svc${i}`, `Svc${i} is not working.`));
+  const out = await run(mk(() => ({ ok: false, spoken: 'Svc0 is not working. Do the thing.', items })), 'check_health');
+  const lines = out.split('\n');
+  assert.equal(lines[0], 'Svc0 is not working. Do the thing.'); assert.equal(lines.length, 1 + 5, 'spoken + 5 item lines');
+  assert.match(lines[1], /^- down: Svc0: Svc0 is not working\./);
+  const fine = await run(mk(() => ({ ok: true, spoken: 'Everything looks fine.', items: [item('ok', 'Notion', 'Notion is connected.')] })), 'check_health');
+  assert.equal(fine, 'Everything looks fine.', 'nothing wrong: only the spoken line');
+  assert.match(await run(mk(() => { throw new Error('boom'); }), 'check_health'), /could not check/i);
+  assert.match(await run(createMissionTools({ missions }), 'check_health'), /not available/i);
 }
 
 console.log('missiontools tests: passed');
