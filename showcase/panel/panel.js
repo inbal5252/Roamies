@@ -1198,8 +1198,22 @@
     }
     return ken;
   }
+  // Update Jarvis (self-built copies only: state.jarvisUpdate is null elsewhere). Asks once, then the app pulls,
+  // rebuilds and restarts itself; the last lines of progress show here meanwhile.
+  function jarvisUpdateGroup() {
+    const u = state.jarvisUpdate;
+    if (!u) return null;
+    const running = u.phase === 'running' || u.phase === 'done';
+    return group('Update Jarvis', 'Gets the latest version, rebuilds it and restarts me. It takes a few minutes.', null,
+      el('div', { className: 'links' },
+        running ? el('span', { className: 'empty', role: 'status', textContent: u.phase === 'done' ? 'Restarting…' : `${u.step || 'Starting'}…` })
+          : armed('Update Jarvis', 'Yes, update now', 'jarvis-update', 'jarvis_update', 'Update Jarvis and restart it')),
+      u.phase === 'failed' ? el('p', { className: 'empty', role: 'alert', textContent: u.message }) : null,
+      running && u.lines.length ? el('pre', { className: 'empty', 'aria-label': 'Progress', textContent: u.lines.join('\n') }) : null);
+  }
   function aboutPage() {
     return [
+      jarvisUpdateGroup(),
       group('Help', null, null,
         el('div', { className: 'links' },
           link('Setup guide', () => act('setup', true), { k: 'setup' }))),
