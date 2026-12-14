@@ -1567,6 +1567,8 @@ case "front":
         }
     }
     if !title.isEmpty { o["title"] = title }
+    // Guide mode must not watch while a password is typed: say so when the focused field is a secure one.
+    if let f = focusedEl(ax), axRole(f) == "AXSecureTextField" || str(f, kAXSubroleAttribute) == "AXSecureTextField" { o["secure"] = true }
     out(o)
 
 case "locate":
