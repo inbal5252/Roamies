@@ -15,6 +15,7 @@ import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { FACT_CAP, addCommitment, addFact, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
+import { logCurrent } from './taskhistory.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 
@@ -1172,6 +1173,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (v.level === ASK && !(await confirm(v.reason, ctx))) throw new Error(`${userName} said no, so I didn't write ${p}.`);
         await fs.mkdir(path.dirname(f), { recursive: true });
         await fs.writeFile(f, content);
+        logCurrent('file', { path: f, bytes: Buffer.byteLength(content) });
         return `Wrote ${content.length} characters to ${f}.`;
       },
     },

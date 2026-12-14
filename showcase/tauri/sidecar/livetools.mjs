@@ -5,6 +5,7 @@
 //   confirmations (`ask`) and the hands helper's HANDS_OFF list all apply exactly as in chat. This file only picks
 //   which tools Live is *offered* (LIVE_EXCLUDED, LIVE_PRIORITY) and adapts shapes: zod/JSON schema → Gemini's schema subset, and a tool's
 //   result (text and image blocks) → a toolResponse plus realtime frames (a toolResponse can't carry an image).
+import { logCurrent } from './taskhistory.mjs';
 import { redactValue, environmentSecrets, resolveToolSchema } from '@kenkaiiii/gg-ai';
 
 // Offered to Live: everything the normal chat agent has (owner decision: Live does what the other models do). The set is
@@ -122,6 +123,7 @@ export async function runLiveTool(tools, call, { signal, allow = null } = {}) {
   if (!tool) return { text: `There is no tool called ${call?.name}.`, isError: true, images: [] };
   try {
     const parsed = tool.parameters.parse(call.args ?? {});
+    logCurrent('step', { name: call.name, args: parsed, live: true });
     const ctx = { signal, toolCallId: call.id, onUpdate: () => {} };
     // As in the agent loop, a tool marked sequential (write_file, run_command, act_in_app, draw, add_connection) never
     // overlaps another sequential one, even when the server sends several calls at once.
@@ -135,6 +137,7 @@ export async function runLiveTool(tools, call, { signal, allow = null } = {}) {
     return { text: text || 'Done.', isError: false, images };
   } catch (e) {
     if (signal?.aborted) return { text: 'Stopped.', isError: true, images: [] };
+    logCurrent('error', { tool: call?.name, message: String(e?.issues ? 'Invalid arguments for this tool.' : e?.message ?? e) });
     return { text: redactValue(String(e?.issues ? 'Invalid arguments for this tool.' : e?.message ?? e), secrets()), isError: true, images: [] };
   }
 }
