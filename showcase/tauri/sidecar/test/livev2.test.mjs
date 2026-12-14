@@ -239,7 +239,7 @@ assert.match(LIVE_NOTE, /camera/);
   assert.equal(sock.sent[1].realtimeInput.audio.data, chunk);
   const out = [], player = livePlayback({ emit: (m) => out.push(m), stop: () => {}, id: 'm' });
   const ev = await collect(liveEvents(s, AUDIO_TURN_TEXT, { player, audio: true }));
-  assert.deepEqual(ev.map((e) => e.type), ['text_delta', 'turn_end']);
+  assert.deepEqual(ev.map((e) => e.type), ['live_heard', 'text_delta', 'turn_end']);
   assert.equal(out.filter((m) => m.pcm).length, 1);
   assert.equal(sock.sent.length, 5, 'an audio turn sends nothing itself');
   assert.deepEqual(s.history.at(-1), { user: 'hello there', model: 'Hi!' });

@@ -36,3 +36,18 @@ sound level. The sidecar (`livemic.mjs`) forwards chunks as `realtimeInput.audio
 A silent or cancelled take sends no turn (cancel drops the socket; the next one resumes). Wake-word takes still dictate (the phrase is
 found in text) and reach Live as text. Barge-in: `interrupted` stops playback (in a turn and between turns).
 Not in pcm mode: a circled screen area does not go along with the words.
+
+## Saved conversations, transcript, text-only
+- **History.** After each Live turn (`saveLiveTurn` in `sidekick.mjs`, built by `livehistory.mjs`) the exchange is appended to
+  `session.messages` in the normal shapes: the user's words (typed, or what the server heard as `inputTranscription`), tool
+  activity as `tool_call` + `tool_result` messages (results cut to 300 characters), and the reply text (`outputTranscription`).
+  No audio or image bytes are stored. Each message has `provenance: { kind: 'live' }` (`isLiveMessage`). The agent is dropped
+  after a Live turn so the next normal model is rebuilt from the saved messages. Going back to Live, the replay history
+  (last 8 exchanges) is rebuilt from the saved chat whenever the socket is closed (`historyFrom`), so Live also knows what a
+  normal model said in between. A turn with nothing at all (no words, no reply, no tools) saves nothing.
+- **Transcript** (`liveTranscript`, default on). The reply text streams to the bubble/card through the normal reply path; what
+  the owner said is sent as an `agent` event `{ type: 'heard', text }` (the listening bubble or notch shows it). Off: heard but not shown.
+- **Live audio** (`liveAudio`, default on). Off means text-only. Setup still asks for `responseModalities: ['AUDIO']`: the
+  native-audio Live models answer only in audio (TEXT is not offered for them), so a TEXT-only session would be refused or
+  change the model. Instead the audio chunks are dropped (`livePlayback({ muted: true })`: no speech id, nothing sent to the
+  overlay) and the transcript is always shown as the reply. The audio is still generated and billed; the mic still streams in.

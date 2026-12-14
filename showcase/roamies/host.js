@@ -178,7 +178,7 @@
   field.addEventListener('blur', () => ask?.h.focus(false));
 
   // ---------- agent events -> body language ----------
-  let speech = null, thought = null, nextMood = null, listen = null, heard = null, responding = false;
+  let speech = null, thought = null, nextMood = null, listen = null, heard = null, lastHeard = null, responding = false;
   // waveTurn: a spoken question whose "thinking" shows as dots beside the cursor (macOS), so the Sidekick
   // shows no thought cloud of its own. research: this turn's answer broke down into points, so it goes on the card.
   let hearing = false; // a voice take is open (the mic is on), so Esc can cancel it
@@ -328,7 +328,7 @@
         responding = true;
         a.working?.(true);
         Roamie.voiceOut?.warm?.();
-        heard = null;
+        lastHeard = heard ?? lastHeard; heard = null;
         research = false; fromWeb = false; spoken = '';
         agentish = !!e.agentish;
         if (agentish) {
@@ -336,6 +336,10 @@
           Roamie.agentHome?.hatch(p);
         } else if (notchOn()) N().begin();
         else if (!listen?.open && !waveTurn) thought = a.think('', { stream: true });
+        break;
+      // Gemini Live: what the owner said, as the server heard it (the listening bubble, or the notch, shows it).
+      case 'heard':
+        if (notchOn()) N().heard(e.text); else (listen ?? heard ?? lastHeard)?.set?.(e.text);
         break;
       case 'thinking':
         if (notchOn()) { if (!research && !agentish) N().think(e.text); break; }

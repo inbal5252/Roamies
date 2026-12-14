@@ -11,6 +11,7 @@ import { createCamera } from './camera.mjs';
 import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
 import { liveDeclarations, runLiveTool } from './livetools.mjs';
 import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
+import { historyFrom, liveRecorder } from './livehistory.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
@@ -157,6 +158,8 @@ const DEFAULTS = {
   fishVoices: {}, // look → a Fish Audio voice ID the user pasted in Settings (else the look's own, LOOKS)
   geminiVoices: {}, // look → the Gemini voice it speaks in, where picked in the setup guide or the panel (else GEMINI_LOOK_VOICES)
   geminiLiveVoice: LIVE_DEFAULT_VOICE, // the voice of the Gemini Live models (geminilive.mjs)
+  liveAudio: true, // false: Live is text-only (its audio is requested but not played; the transcript is the reply)
+  liveTranscript: true, // show what Live says and hears as text (always shown when liveAudio is off)
   geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)
   avatarPin: null, // where the user pinned the Roamie: {corner, x, y, margin}, or null to follow the cursor
 };
@@ -280,6 +283,14 @@ const liveChat = createLiveChat({
   onInterrupt: () => speech.stop(),
 });
 const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
+// The live session as configured now. While its socket is closed its replay history is rebuilt from the saved chat, so it
+// knows what a normal model said in between and what earlier Live turns (saved by saveLiveTurn) said.
+const liveSession = () => {
+  const s = liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}`, tools: liveDeclarations(tools) });
+  if (session && !s.open && !s.turning) s.history = historyFrom(session.messages);
+  return s;
+};
+const liveTextOn = () => config.liveAudio === false || config.liveTranscript !== false;
 const speech = createSpeaker({
   beatStore: { read: (name) => readJson(path.join(BEAT_DIR, `${name}.json`)), write: (name, data) => writeJson(path.join(BEAT_DIR, `${name}.json`), data) },
   emit: (m) => ui(m),
@@ -1193,6 +1204,15 @@ const withoutLive = (msgs) => msgs.map((m) => {
   if (typeof m.content === 'string') { const c = stripLive(m.content); return c === m.content ? m : { ...m, content: c }; }
   return { ...m, content: m.content.map((p, j) => (j === 0 && p.type === 'text' ? { ...p, text: stripLive(p.text) } : p)) };
 });
+// A Live turn goes into the saved chat as ordinary messages (livehistory.mjs). The agent is dropped so the next normal model
+// is rebuilt from the saved messages and sees it (syncSession must not overwrite them from the older agent).
+function saveLiveTurn(rec, typed) {
+  if (!session || rec.empty) return;
+  session.messages.push(...rec.messages({ typed, stamp: stampNow() }));
+  session.provider = config.provider; session.model = config.model; session.lastActiveAt = Date.now();
+  agent = null; liveBlocks.clear();
+  if (pendingFold?.session === session) applyPendingFold(); else saveSession(session);
+}
 const syncSession = () => {
   if (!session || !agent) return;
   session.messages = forDisk(withoutLive(agent.getMessages()));
@@ -1576,7 +1596,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // starts itself (a reminder, an agent's report, a focus nudge) is in Fish's long-reply model throughout if they chose so (#222).
   const byApp = !intro && (!!news || String(text).startsWith('(System'));
   // A Gemini Live model speaks for itself: its audio goes straight to the overlay, not through the voice service.
-  const liveOut = onLiveModel() ? (speech.stop(), livePlayback({ emit: ui, stop: () => speech.stop(), id: `gl${requestNo + 1}-${Date.now().toString(36)}` })) : null;
+  const liveOut = onLiveModel() ? (speech.stop(), livePlayback({ emit: ui, stop: () => speech.stop(), id: `gl${requestNo + 1}-${Date.now().toString(36)}`, muted: config.liveAudio === false })) : null;
+  const rec = liveRecorder(); let heardLive = '';
   const voice = liveOut ?? (VOICE_ON() ? speech.start({ long: byApp && !!config.fishLongApp }) : (speech.stop(), null));
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
@@ -1654,12 +1675,17 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // Tools: the same tool objects as chat (safety.mjs inside each), the picture ones answered with frames (livetools.mjs).
     const audioIn = !!liveOut && text === AUDIO_TURN_TEXT;
     if (liveOut && camera.on) camera.set(true, 'live'); // talking to it counts as using the camera
-    const events = liveOut ? liveEvents(liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}`, tools: liveDeclarations(tools) }), audioIn ? text : sent, {
+    const events = liveOut ? liveEvents(liveSession(), audioIn ? text : sent, {
       player: liveOut, signal: ctl.signal, audio: audioIn, note: audioIn ? '' : camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)',
       runTool: (call, signal) => runLiveTool(tools, call, { signal }),
     }) : agentEvents(agent.prompt(content));
     for await (const e of events) {
       watch.event(e);
+      if (liveOut) {
+        rec.add(e); // the turn goes into the saved chat (saveLiveTurn)
+        if (e.type === 'live_heard') { heardLive += e.text; if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
+        if (e.type === 'text_delta' && !liveTextOn()) continue; // transcript off: heard, not shown
+      }
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
       if (e.type === 'tool_call_start' && e.name === LOAD_TOOLS) { lookups.add(e.toolCallId); continue; }
       if (e.type === 'tool_call_end' && lookups.delete(e.toolCallId)) continue;
@@ -1774,6 +1800,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
     // CapCut") on every later request, with their own tags queued behind it.
     for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
+    if (liveOut) saveLiveTurn(rec, text === AUDIO_TURN_TEXT ? '' : text);
     syncSession();
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
     let req = null;
@@ -2468,6 +2495,7 @@ function panelState() {
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishLongModel: config.fishLongModel, fishLongAfter: config.fishLongAfter, fishLongAfters: FISH_LONG_AFTERS, fishLongApp: !!config.fishLongApp, fishVoice: config.fishVoices?.[config.look] ?? null, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
     geminiLiveVoice: onLiveModel() ? config.geminiLiveVoice || LIVE_DEFAULT_VOICE : null, // set only while a Gemini Live model is the chat model
+    liveAudio: config.liveAudio !== false, liveTranscript: config.liveTranscript !== false,
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
@@ -2541,7 +2569,7 @@ const liveMicOn = () => MAC && VOICE_OK && !!config.voice && onLiveModel();
 let pcmMode = false;
 function syncLiveMic() { const on = liveMicOn(); if (on === pcmMode) return; pcmMode = on; send({ type: 'voice_pcm_mode', on }); if (!on) liveMic.cancel(); }
 const liveMic = createLiveMic({
-  session: () => (onLiveModel() ? liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}`, tools: liveDeclarations(tools) }) : null),
+  session: () => (onLiveModel() ? liveSession() : null),
   active: () => pcmMode && liveMicOn(),
   startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
   log: (kind, data) => logLine(kind, data),
@@ -2879,6 +2907,8 @@ async function onMenu(id, via) {
   else if (id === 'mutetalk') { config.muteWhileTalking = config.muteWhileTalking === false; saveConfig(); voiceConfig(); menu(); }
   else if (id === 'autolisten') { config.autoListen = !config.autoListen; saveConfig(); menu(); }
   else if (id === 'keepreplies') { config.keepReplies = !config.keepReplies; saveConfig(); ui({ kind: 'keep_replies', on: config.keepReplies }); menu(); }
+  else if (id === 'liveaudio') { config.liveAudio = config.liveAudio === false; saveConfig(); menu(); }
+  else if (id === 'livetranscript') { config.liveTranscript = config.liveTranscript === false; saveConfig(); menu(); }
   else if (id === 'livevoice') { config.liveVoice = !config.liveVoice; if (!config.liveVoice) endLive('off'); saveConfig(); agentStale = true; menu(); }
   else if (id === 'listenevery') { config.listenEvery = !config.listenEvery; saveConfig(); agentStale = true; menu(); }
   else if (id.startsWith('listensecs:') && LISTEN_SECS.includes(Number(id.slice(11)))) { config.listenSecs = Number(id.slice(11)); saveConfig(); menu(); }

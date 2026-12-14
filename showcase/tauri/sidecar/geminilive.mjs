@@ -317,7 +317,7 @@ export class GeminiLive {
           if (it.t === 'audio') { got = true; yield { type: 'audio', pcm: it.pcm, rate: it.rate }; }
           else if (it.t === 'text') { got = true; transcript += it.text; yield { type: 'text', text: it.text }; }
           else if (it.t === 'modelText') { modelText += it.text; } // only used when there's no transcript
-          else if (it.t === 'heard') { heard += it.text; }
+          else if (it.t === 'heard') { heard += it.text; yield { type: 'heard', text: it.text }; }
           else if (it.t === 'toolCall') {
             got = true;
             const group = { n: it.calls.length, done: [] };
@@ -388,7 +388,10 @@ export function createLiveChat(opts) {
 
 /** The playback side: the overlay's own { kind: 'speech' } messages (as the speaker sends them). Has the same shape as a
  * spoken reply's voice (id, say, beat, end, abort), so the request code can treat them alike. */
-export function livePlayback({ emit, stop, id }) {
+export function livePlayback({ emit, stop, id, muted = false }) {
+  // muted (text-only): the audio is still requested (native-audio Live models answer only in audio) but dropped here:
+  // nothing is sent to the overlay, so it has no speech to wait for (no id) and the transcript is the reply.
+  if (muted) return { id: null, say() {}, beat() { return false; }, get heard() { return false; }, pcm() {}, end() {}, abort() {}, muted: true };
   let done = false, heard = false;
   return {
     id,
@@ -411,6 +414,7 @@ export async function* liveEvents(session, text, { player, signal, runTool, audi
     for await (const ev of session.turn(text, { signal, runTool, audio, note })) {
       if (ev.type === 'audio') player?.pcm(ev.pcm, ev.rate);
       else if (ev.type === 'interrupted') player?.abort();
+      else if (ev.type === 'heard') yield { type: 'live_heard', text: ev.text };
       else if (ev.type === 'tool_start') yield { type: 'tool_call_start', toolCallId: ev.id, name: ev.name, args: ev.args };
       else if (ev.type === 'tool_end') yield { type: 'tool_call_end', toolCallId: ev.id, result: ev.result, isError: ev.isError, durationMs: ev.ms };
       else yield { type: 'text_delta', text: ev.text };

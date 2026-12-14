@@ -733,6 +733,8 @@
       state.geminiLiveVoice && state.geminiVoices?.length ? el('div', { className: 'setting' }, el('p', { className: 'sub', textContent: 'Live voice' }),
         el('span', { className: 'px field select' }, el('select', { 'aria-label': 'Gemini Live voice', 'data-k': 'gemlivevoice', on: { change: (e) => act(`gemlivevoice:${e.target.value}`) } },
           state.geminiVoices.map((g) => el('option', { value: g.id, textContent: `${g.id} · ${g.style}`, selected: g.id === state.geminiLiveVoice }))))) : null,
+      state.geminiLiveVoice ? toggle('Live audio', 'Off: Jarvis answers in text only (nothing is played).', state.liveAudio, () => act('liveaudio'), 'liveaudio') : null,
+      state.geminiLiveVoice ? toggle('Live transcript', state.liveAudio ? 'Show what you and Jarvis say as text.' : 'Always shown while Live audio is off.', state.liveTranscript || !state.liveAudio, () => act('livetranscript'), 'livetranscript') : null,
       toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
   }
   // Hybrid models: a fast default for chatting, and the jobs that switch to a model picked here, then back. Shown once
