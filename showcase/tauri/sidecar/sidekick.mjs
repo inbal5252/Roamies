@@ -1742,7 +1742,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       watch.event(e);
       if (liveOut) {
         rec.add(e); // the turn goes into the saved chat (saveLiveTurn)
-        if (e.type === 'live_heard') { heardLive += e.text; if (!historyId && heardLive.trim()) { try { historyId = startTask({ instruction: heardLive.trim(), workspaceId: wsId(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
+        if (e.type === 'live_heard') { heardLive += e.text; if (!historyId && heardLive.trim()) { try { historyId = retrying?.historyId ?? startTask({ instruction: heardLive.trim(), workspaceId: wsId(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
         if (e.type === 'text_delta' && !liveTextOn()) continue; // transcript off: heard, not shown
       }
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
