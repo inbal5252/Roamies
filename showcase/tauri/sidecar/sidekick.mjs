@@ -81,7 +81,7 @@ import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
-import { startTask, finishTask, setCurrentTask, logCurrent, taskStatus } from './taskhistory.mjs';
+import { startTask, finishTask, setCurrentTask, logCurrent, taskStatus, sweepStale } from './taskhistory.mjs';
 import * as workspaces from './workspaces.mjs';
 
 console.log = console.info = (...a) => console.error(...a);
@@ -3463,6 +3463,13 @@ if (mcp.status().some((s) => s.enabled)) setTimeout(() => mcp.ready().then(() =>
 // News from background agents (done, couldn't finish, waiting for a yes): one system turn for all of it, only when
 // the chat is free and it has been quiet a moment. Ended before this launch: kept for their next message instead.
 setInterval(() => desk.tick(), 1000).unref?.();
+
+// Tasks left 'running' by a crash or a retry that never ran are closed as failed: once at launch (anything that began
+// before this launch), then hourly, sparing the task a queued retry is still waiting to run.
+const SIDECAR_LAUNCH = Date.now();
+const sweepTasks = (startedBefore) => { try { sweepStale({ startedBefore, skip: [retryNext?.info?.historyId].filter(Boolean) }).catch(() => {}); } catch { /* never break the caller */ } };
+sweepTasks(SIDECAR_LAUNCH);
+setInterval(() => sweepTasks(null), 3600_000).unref?.();
 
 // Pick up where we left off.
 resumed.then(() => menu());

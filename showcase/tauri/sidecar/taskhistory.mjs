@@ -132,3 +132,29 @@ export const currentTask = () => current;
 export function logCurrent(type, data) {
   try { if (current) logEvent(current, { type, data }).catch(() => {}); } catch { /* never break the caller */ }
 }
+
+/** Closes tasks that were left 'running' (a crash, or a queued retry that never ran) as failed. A task is stale when
+ *  it started before `startedBefore`, or its last activity (start or newest event) is older than `idleMs`; tasks in
+ *  `skip` and the current task are left alone. Returns the ids it closed. Never throws. */
+export async function sweepStale({ startedBefore = null, idleMs = 6 * 3600_000, skip = [], now = Date.now() } = {}) {
+  const swept = [];
+  let names;
+  try { await flushTaskHistory(); names = (await fs.readdir(DIR)).filter((n) => n.endsWith('.jsonl')).sort(); } catch { return swept; }
+  const skipped = new Set(skip);
+  for (const n of names) {
+    const id = n.slice(0, -6);
+    try {
+      if (skipped.has(id) || id === current) continue;
+      const r = await load(id);
+      if (!r || r.task.status !== 'running') continue;
+      const last = Math.max(r.task.startedAt || 0, ...r.events.map((e) => e.at || 0));
+      const old = now - last > idleMs;
+      const beforeLaunch = startedBefore != null && r.task.startedAt < startedBefore;
+      if (!old && !beforeLaunch) continue;
+      await finishTask(id, { status: 'failed', result: { stale: true, reason: 'Interrupted: Roamies closed or the retry never ran' } });
+      swept.push(id);
+    } catch { /* one bad file never stops the sweep */ }
+  }
+  await flushTaskHistory();
+  return swept;
+}
