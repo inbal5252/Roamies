@@ -58,7 +58,8 @@ export function createInteractionState(emit, { now = Date.now, setTimer = setTim
     toolEnd(id) { tools.delete(String(id)); refresh(); },
     speaking(on) { speaking = !!on; refresh(); },
     agentWorking(name) { agent = name || null; refresh(); },
-    stop() { thinking = false; speaking = false; agent = null; tools.clear(); refresh(); },
+    // Stop ends the current turn (thinking, tools, speech); background agents keep running, so `agent` stays until it reports done.
+    stop() { thinking = false; speaking = false; tools.clear(); refresh(); },
     get,
   };
 }

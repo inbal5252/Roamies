@@ -58,8 +58,10 @@ const make = (opts) => { const seen = []; const api = createInteractionState((s)
 {
   const { api, names } = make();
   api.thinking(true); api.toolStart('a'); api.speaking(true); api.agentWorking('Scout');
-  api.stop(); assert.equal(api.get().state, 'idle');
-  api.toolEnd('a'); assert.equal(api.get().state, 'idle', 'late end after stop is harmless');
+  api.stop(); assert.equal(api.get().state, 'executing', 'stop keeps a background agent working');
+  assert.equal(api.get().agent, 'Scout'); assert.equal(api.get().label, 'Scout');
+  api.toolEnd('a'); assert.equal(api.get().state, 'executing', 'late end after stop is harmless');
+  api.agentWorking(null); assert.equal(api.get().state, 'idle', 'the agent finishing clears it');
   api.listening(true); api.thinking(true); api.toolStart('b'); api.stop();
   assert.equal(api.get().state, 'listening', 'mic still open');
   api.listening(false); assert.equal(api.get().state, 'idle');
