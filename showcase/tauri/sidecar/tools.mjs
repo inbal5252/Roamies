@@ -1496,7 +1496,10 @@ export function createMissionTools({ missions, allowActions = () => false, words
             const down = await checkNow().then((h) => (h?.items ?? []).find((i) => i.area === 'model' && i.status === 'down'), () => null);
             if (down) return `Not started: ${down.detail} ${down.fix}`.trim();
           }
-          const said = String(words() ?? '').trim() || String(objective);
+          // Only the user's own words this turn decide. A system turn (agent news, a mission's delivery, a retry) has none,
+          // and the model's own objective must never start a mission by itself.
+          const said = String(words() ?? '').trim();
+          if (!said) return 'Not started: a mission starts only when the user asks for one in their own words.';
           if (!teamWorthy(said, { crew: crew() })) return 'Not started: this looks small enough to do right now without a team of agents. Do it yourself or answer directly.';
           const r = missions.start(String(objective), { workspaceId: wsId() });
           if (r?.refused) return `Not started: ${r.refused}`;

@@ -43,6 +43,12 @@ const run = (tools, name, args = {}) => tools.find((t) => t.name === name).execu
   r = await run(mk(fake()), 'start_mission', { objective: BIG });
   assert.match(r, /^Started: Start a mission to research three competitors/); assert.match(r, /Say 'stop the mission' any time\./); assert.match(r, /write nothing more/);
   assert.equal(calls.length, 1); assert.equal(calls[0][0], BIG);
+  // finding 3: a system turn has no user words; the model's own objective must never start a mission
+  calls.length = 0;
+  for (const w of ['', '   ', undefined, null]) {
+    r = await run(mk(fake(), { words: () => w }), 'start_mission', { objective: BIG });
+    assert.match(r, /^Not started: a mission starts only when the user asks/); assert.equal(calls.length, 0, `no user words (${JSON.stringify(w)}): nothing starts`);
+  }
   // when the user said nothing mission-like this turn, the turn's own words decide, not the model's objective
   calls.length = 0;
   r = await run(mk(fake(), { words: () => 'what is the capital of France?' }), 'start_mission', { objective: BIG });

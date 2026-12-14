@@ -70,6 +70,9 @@ function adapter(askFn) {
 }
 
 assert.match(src, /voiceAsks\.add\(id, \(v\) => \{[^\n]*\}, byVoice, missionInfo\);/, 'showAsk registers a mission prompt with its class and spoken time');
+// finding 3: start_mission sees only the user's words (typed this turn, or what Gemini Live heard), reset every turn
+assert.match(src, /createMissionTools\(\{ missions, [^\n]*words: \(\) => turnWords \|\| turnHeard,/);
+assert.match(src, /turnWords = news \|\| intro[^\n]*\n\s+turnHeard = '';/);
 // ---- through the real approvals: timeout and abort mean no; skipAllow never answers a classed or `always` ask
 {
   const hang = adapter(() => new Promise(() => {}));

@@ -262,6 +262,7 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 // Hybrid models (route.mjs): while a heavy job runs on its own model, config.provider and config.model hold that model
 // and `defaultPick` holds the user's default. Only the default is ever saved.
 let routed = null, defaultPick = null;
+let turnHeard = ''; // what Gemini Live heard so far this turn (a Live turn has no typed words); start_mission accepts it as the user's own words
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
 const saveConfig = () => { writeJson(CONFIG_PATH, savedConfig(), { backup: true }); try { syncLiveMic(); } catch { /* before the voice helper is set up */ } };
@@ -882,7 +883,7 @@ async function collectHealth() {
 async function healthReport() {
   try { const h = await collectHealth(); return [h.spoken, ...h.items.map((i) => `- ${i.status} (${i.area}) ${i.name}: ${i.detail}${i.fix ? ` ${i.fix}` : ''}`)].join('\n'); } catch (e) { return `(the health check failed: ${String(e?.message ?? e)})`; }
 }
-tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowActions, words: () => turnWords, crew: () => crewNow(), wsId: () => wsId(), userName, health: () => collectHealth() }));
+tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowActions, words: () => turnWords || turnHeard, crew: () => crewNow(), wsId: () => wsId(), userName, health: () => collectHealth() }));
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
@@ -1724,6 +1725,7 @@ const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
   // What they said, word for word, for the handoffs below (a heavy model, a background agent). System lines aren't theirs.
   turnWords = news || intro || String(text).startsWith('(') ? '' : String(text);
+  turnHeard = '';
   nextMessageLearn(turnWords);
   skillsUsed.clear();
   // Retrying after a usage limit: the unanswered message is dropped from the conversation, and the next model is told.
@@ -1845,7 +1847,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       watch.event(e);
       if (liveOut) {
         rec.add(e); // the turn goes into the saved chat (saveLiveTurn)
-        if (e.type === 'live_heard') { heardLive += e.text; if (!historyId && heardLive.trim()) { try { historyId = retrying?.historyId ?? startTask({ instruction: heardLive.trim(), workspaceId: wsId(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
+        if (e.type === 'live_heard') { heardLive += e.text; turnHeard = heardLive; if (!historyId && heardLive.trim()) { try { historyId = retrying?.historyId ?? startTask({ instruction: heardLive.trim(), workspaceId: wsId(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
         if (e.type === 'text_delta' && !liveTextOn()) continue; // transcript off: heard, not shown
       }
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
