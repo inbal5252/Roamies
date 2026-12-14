@@ -417,6 +417,9 @@
   const cameraButton = () => el('button', { type: 'button', className: `cam${state.camera ? ' on' : ''}`, 'data-k': 'camera', 'aria-pressed': String(!!state.camera),
     title: state.camera ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see', on: { click: () => send({ type: 'camera_toggle', on: !state.camera }) } },
     icon('camera'), state.camera ? 'Camera on' : 'Camera', state.camera ? el('i', { className: 'cam-dot', 'aria-hidden': 'true' }) : null);
+  // Guide mode's light and Stop, shown only while it watches the screen.
+  const guideButton = () => el('button', { type: 'button', className: 'cam on', 'data-k': 'coach-stop', title: 'Stop guide mode (I stop looking at your screen)',
+    on: { click: () => send({ type: 'coach_stop' }) } }, state.coach.paused ? 'Guide paused (password)' : 'Guide on', ' · Stop', el('i', { className: 'cam-dot', 'aria-hidden': 'true' }));
   function home() {
     const mac = state.os === 'mac', disabled = state.busy || !!pending;
     const quick = (name, label, id = name, away = true, off = false) =>
@@ -435,6 +438,7 @@
           quick('list', 'Show list'),
           state.busy ? quick('stop', 'Stop', 'stop', false) : quick('plus', 'New chat', 'new', false, !state.canNew),
           cameraButton(),
+          state.coach ? guideButton() : null,
           mac ? null : quick('screen', `Show ${state.name}`, 'show'))),
       state.recentActivity === false ? null : recentList(),
       usageGroup(),
