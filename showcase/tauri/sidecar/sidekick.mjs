@@ -64,7 +64,8 @@ import { DEFAULT_VOICE, FISH_CHOICES, FISH_LONG_AFTERS, fishVoiceId } from './fi
 import { GEMINI_CHOICES, GEMINI_DEFAULT_VOICE, GEMINI_LOOK_VOICES, GEMINI_MODEL, GEMINI_VOICES } from './gemini.mjs';
 import { createSecrets, retryLoad, runInput } from './secrets.mjs';
 import { showTrayIcon } from './wintray.mjs';
-import { createActivity } from './activity.mjs';
+import { createActivity, describe as describeTool } from './activity.mjs';
+import { createInteractionState } from './interactionstate.mjs';
 import { canCircle, canSnap, cleanMics, talkChords, hasHands, hasHotkeys, hasVoice, hasWakeWord, linuxSession, micTrouble, needsVoiceModel, platformLine, samePair, seesPointer, writeChord, writeChords } from './platform.mjs';
 import { openAuth, claudeLoginUrl, accountKeys, fallbackModel, keyCards, keyKinds, seesImages, signInCards } from './providers.mjs';
 import { OLLAMA, connectLocal, contextNote, downNote, forgetLocal, isSmallModel, newServer, noModelsNote, serverFor, serverList, syncLocal as syncServers, toggleLocalThinking, withWindow } from './local.mjs';
@@ -97,12 +98,19 @@ const guideVoices = new Set();
 const volumeNow = () => (Number.isFinite(Number(config.volume)) ? Math.max(0, Math.min(100, Math.round(Number(config.volume)))) : 100);
 const ui = (msg) => {
   if (msg.kind === 'speech') {
+    if (msg.stop || msg.end) istate('speaking', false); else if (msg.pcm) istate('speaking', true);
     if (msg.stop) { send({ type: 'onboard', msg }); return send({ type: 'ui', msg }); }
     if (guideVoices.has(msg.id)) { if (msg.end) guideVoices.delete(msg.id); return send({ type: 'onboard', msg }); }
   }
   if (intro && msg.kind === 'agent') return send({ type: 'onboard', msg: { kind: 'chat', e: msg.e } });
   send({ type: 'ui', msg });
 };
+// One interaction state (idle / listening / thinking / speaking / executing) derived from the signals below, shown by the
+// overlay and the panel as { kind: 'state' }. Every call is wrapped: it can never break a turn.
+const interaction = createInteractionState((st) => { try { ui({ kind: 'state', ...st }); panel(); } catch { /* never break a turn */ } });
+function istate(fn, ...args) { try { interaction[fn](...args); } catch { /* never break a turn */ } }
+const toolLabel = (name, args) => { try { return describeTool(name, args ?? {})?.[0] ?? ''; } catch { return ''; } };
+const agentsWorking = new Map(); // background agent id -> title, while it is working
 const ob = (msg) => send({ type: 'onboard', msg });
 const say = (text, mood, speech) => (onboarding ? ob({ kind: 'say', text, mood }) : ui({ kind: 'say', text, mood, speech }));
 const sayOut = say;
@@ -759,7 +767,7 @@ tools.push({
 let turnImage = null; // the picture sent with the request being answered, for send_agent's "snap"
 const skillsUsed = new Set(); // skills followed during the request being answered (the learning pass may improve one)
 const agents = createAgents({
-  fork, ui, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
+  fork, ui: (m) => { ui(m); try { const a = m?.kind === 'agents' && m.e?.agent; if (a) { if (a.state === 'working') agentsWorking.set(a.id, a.title || 'An agent'); else agentsWorking.delete(a.id); istate('agentWorking', agentsWorking.size ? [...agentsWorking.values()].at(-1) : null); } } catch { /* never break the agents */ } }, root: agentsRoot(), userName, runner: fileURLToPath(new URL('./agentrun.mjs', import.meta.url)),
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
@@ -1236,7 +1244,7 @@ async function onListCard(part, m) {
   logLine('list_card', { part, op });
 }
 // Every way a request is cancelled is logged with what did it, so a reply that never came can be traced.
-function interruptQuietly(by) { if (busy) { quiet = true; logLine('stopped', { by }); controller?.abort(); holdWake(false); } }
+function interruptQuietly(by) { if (busy) { istate('stop'); quiet = true; logLine('stopped', { by }); controller?.abort(); holdWake(false); } }
 
 // The live block is per-call state, not conversation: never save it.
 const withoutLive = (msgs) => msgs.map((m) => {
@@ -1630,6 +1638,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const agentish = !intro && !news && wantsAgent(text);
   turnImage = image;
   ui({ kind: 'agent', e: { type: 'start', ...(agentish ? { agentish: true } : {}) } });
+  istate('thinking', true);
   let hatching = agentish;
   const hatchOff = () => { if (hatching) { hatching = false; ui({ kind: 'agents', e: { type: 'hatch_off' } }); } };
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready. A turn the app
@@ -1726,7 +1735,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       watch.event(e);
       if (liveOut) {
         rec.add(e); // the turn goes into the saved chat (saveLiveTurn)
-        if (e.type === 'live_heard') { heardLive += e.text; if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
+        if (e.type === 'live_heard') { heardLive += e.text; if (!historyId && heardLive.trim()) { try { historyId = startTask({ instruction: heardLive.trim(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
         if (e.type === 'text_delta' && !liveTextOn()) continue; // transcript off: heard, not shown
       }
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
@@ -1770,6 +1779,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
         if (SLOW_TOOLS.has(e.name)) voice?.beat(); // nothing said yet: "One sec." so it's never silent
         use.tools++;
         noteTool(e.name);
+        istate('toolStart', e.toolCallId, toolLabel(e.name, e.args));
         logLine('tool', { turn, id: e.toolCallId, name: e.name, args: redactArgs(e.name, e.args ?? {}) });
         logCurrent('step', { name: e.name, args: redactArgs(e.name, e.args ?? {}) });
         toolNames.set(e.toolCallId, e.name);
@@ -1779,15 +1789,15 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       } else if (e.type === 'tool_call_end') {
         if (toolNames.get(e.toolCallId) === 'send_agent') { if (e.isError) release(); else { launched = true; hold = null; hatching = false; } }
         { const n = toolNames.get(e.toolCallId); if (e.isError) learn.bad++; else if (n !== 'plan_steps' && n !== 'use_skill') learn.ok++; if (n === 'save_skill' && !e.isError) learn.saved = true; }
-        activity.end(e.toolCallId, e.isError); panel();
+        activity.end(e.toolCallId, e.isError); panel(); istate('toolEnd', e.toolCallId);
         logLine(e.isError ? 'tool_error' : 'tool_done', { turn, id: e.toolCallId, ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, e.isError ? 1000 : 400) });
         logCurrent(e.isError ? 'error' : 'result', { tool: toolNames.get(e.toolCallId), ms: e.durationMs, result: String(e.result ?? '').replace(/\s+/g, ' ').slice(0, 400) });
         if (e.isError && toolNames.get(e.toolCallId) !== 'plan_steps') trail.error(typeof e.result === 'string' ? e.result : '');
         if (process.env.ROAMIES_USAGE) console.error(`[tool_end] ${e.isError ? 'ERROR' : 'ok'} ${Date.now() - (toolT.get(e.toolCallId) ?? Date.now())}ms ${String(typeof e.result === 'string' ? e.result : JSON.stringify(e.result ?? '')).replace(/\s+/g, ' ').slice(0, 160)}`);
         ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolCallId, isError: e.isError } });
       }
-      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); }
-      else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); }
+      else if (e.type === 'server_tool_call' && (spoken?.flush(), releaseBeat(true), voice?.beat(), true)) { ui({ kind: 'agent', e: { type: 'tool', id: e.id, anim: anim('web_search', {}) } }); activity.start(e.id, 'web_search', {}); panel(); istate('toolStart', e.id, toolLabel('web_search', {})); }
+      else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); istate('toolEnd', e.toolUseId ?? e.id); }
       else if (e.type === 'error') throw e.error;
     }
     doneWriting();
@@ -1841,11 +1851,12 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     watch?.stop();
     if (historyId) { const id = historyId; historyId = null; setCurrentTask(null); finishTask(id, { status: controller.signal.aborted ? 'stopped' : (stalled || lastFailed) ? 'failed' : 'done', result: lastReply }).catch(() => {}); }
     busy = false; turnVoice = null; turnImage = null;
+    istate('thinking', false);
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
     stir(); saidCap = setTimeout(() => { saidPending = false; holdWake(false); stir(); }, 90_000);
     // A tool cut off by Stop never reports back: end its tag too, or the Sidekick kept showing it ("looking at
     // CapCut") on every later request, with their own tags queued behind it.
-    for (const id of activity.stopped()) ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } });
+    for (const id of activity.stopped()) { ui({ kind: 'agent', e: { type: 'tool_end', id, isError: true } }); istate('toolEnd', id); }
     if (liveOut) saveLiveTurn(rec, text === AUDIO_TURN_TEXT ? '' : text);
     syncSession();
     // This request's turns, once they're in the session: the skill pass may learn from them (after their next message).
@@ -2503,6 +2514,7 @@ function panelState() {
     camera: camera.on, coach: coach.on ? { goal: coach.goal, paused: coach.paused } : null, version: VERSION, whatsNewFrom: config.whatsNewFrom ?? null, os: MAC ? 'mac' : process.platform === 'win32' ? 'win' : LINUX ? 'linux' : 'other', snap: SNAP_OK,
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
+    interaction: (() => { try { return interaction.get(); } catch { return null; } })(),
     status: busy ? { state: 'busy', text: doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
     busy, canNew: !busy && !!session?.messages.length,
     // The type-to-ask shortcut, for the Ask button's tooltip (none on Wayland).
@@ -2635,6 +2647,7 @@ const liveMic = createLiveMic({
   log: (kind, data) => logLine(kind, data),
 });
 function onVoice(m) {
+  if (m.type === 'voice_state') { if (m.state === 'listening') istate('listening', true); else { istate('listening', false); if (m.state === 'processing') istate('thinking', true); else if (m.state === 'idle' && !busy) istate('thinking', false); } }
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   // Live conversation: a take the wake word started begins one (when it's switched on); a listen after a reply that
   // ends with no words ends it (they went quiet, or pressed Esc).
@@ -2747,7 +2760,7 @@ function onWriteTap() {
 async function onMenu(id, via) {
   if (id === 'show') ui({ kind: 'summon', show: true });
   else if (id === 'ask') await typeToAsk();
-  else if (id === 'stop') { coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
+  else if (id === 'stop') { istate('stop'); coach.stop('stop'); endLive(via === 'esc' ? 'esc' : 'stop'); const cancelled = busy; if (busy) logLine('stopped', { by: via === 'esc' ? 'esc' : 'stop' }); endIntro(); controller?.abort(); speech.stop(); ink.stop(cancelled); holdWake(false); }
   else if (id === 'new') {
     endIntro();
     freshSession('new'); menu();

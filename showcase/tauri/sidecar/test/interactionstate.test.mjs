@@ -125,4 +125,15 @@ const make = (opts) => { const seen = []; const api = createInteractionState((s)
   assert.doesNotThrow(() => createInteractionState(null).thinking(true));
 }
 
+// Wiring: the sidecar creates one instance and sends { kind: 'state' }; the overlay and the panel show it.
+{
+  const rd = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
+  const side = rd('../sidekick.mjs'), host = rd('../../../roamies/host.js'), panel = rd('../../../panel/panel.js');
+  assert.match(side, /ui\(\{ kind: 'state', \.\.\.st \}\)/);
+  for (const hook of ["istate('toolStart'", "istate('toolEnd'", "istate('thinking', true)", "istate('thinking', false)", "istate('speaking', true)", "istate('agentWorking'", "istate('stop')", "istate('listening', true)"]) assert.ok(side.includes(hook), hook);
+  assert.match(side, /source: 'live'/, 'a Live turn starts a Task History record');
+  assert.match(host, /m\.kind === 'state'\) showState\(m\)/);
+  assert.match(panel, /state\.interaction/);
+}
+
 console.log('interactionstate tests: passed');
