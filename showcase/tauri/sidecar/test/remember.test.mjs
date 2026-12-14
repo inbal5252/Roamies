@@ -38,4 +38,17 @@ for (let i = 0; i < S.FACT_CAP; i++) await run('remember_fact', { text: `Fact nu
 assert.equal(S.listFacts().length, S.FACT_CAP);
 assert.match(await run('remember_fact', { text: 'One more thing to keep' }), /oldest fact was dropped/);
 assert.equal(S.listFacts().length, S.FACT_CAP);
+// forget_fact `about` only reaches global facts and the active workspace's own.
+{
+  const W = await import('../workspaces.mjs');
+  await S.addFact('Quokka lives in the research notes', { ws: 'research' });
+  await S.addFact('Quokka kept globally');
+  W.switchTo('coding');
+  await assert.rejects(run('forget_fact', { about: 'research notes' }), /No saved fact/, "another workspace's fact is out of reach");
+  assert.equal(await run('forget_fact', { about: 'quokka' }), 'Forgot: Quokka kept globally', "only the global one matched, so it isn't ambiguous");
+  assert.ok(S.listFacts().some((f) => f.ws === 'research' && /Quokka/.test(f.text)), 'the research fact survived');
+  W.switchTo('research');
+  assert.equal(await run('forget_fact', { about: 'quokka' }), 'Forgot: Quokka lives in the research notes');
+  W.switchTo('everyday');
+}
 console.log('remember tests: passed');

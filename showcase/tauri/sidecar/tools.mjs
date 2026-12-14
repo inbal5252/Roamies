@@ -13,7 +13,7 @@ import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, 
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
-import { FACT_CAP, addCommitment, addFact, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { FACT_CAP, addCommitment, addFact, factsFor, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import * as workspaces from './workspaces.mjs';
 import { logCurrent } from './taskhistory.mjs';
@@ -1301,7 +1301,8 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         if (!target) {
           const w = String(about ?? '').toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
           if (!w.length) throw new Error('Give the fact id, or a few words from the fact.');
-          const hits = listFacts().filter((f) => w.every((x) => f.text.toLowerCase().includes(x)));
+          const ws = (() => { try { return workspaces.activeId(); } catch { return 'everyday'; } })();
+          const hits = factsFor(ws).filter((f) => w.every((x) => f.text.toLowerCase().includes(x)));
           if (!hits.length) throw new Error(`No saved fact mentions "${about}".`);
           if (hits.length > 1) throw new Error(`More than one fact matches "${about}": ${hits.slice(0, 5).map((f) => `${f.id}: ${f.text}`).join('; ')}. Ask which one, or call again with its id.`);
           target = hits[0].id;

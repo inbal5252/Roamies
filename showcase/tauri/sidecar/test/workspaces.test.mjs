@@ -132,6 +132,18 @@ assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'workspaces.json'), 'utf
   for (const u of no) assert.equal(W.matchSwitch(u), null, String(u));
 }
 
+// Memory scope edges: a global fact is not copied into a workspace, and forget_fact's `about` only sees global + active facts.
+{
+  const g = await S.addFact('Edge global fact about kettles');
+  const again = await S.addFact('edge GLOBAL fact about kettles!', { ws: 'coding' });
+  assert.equal(again.id, g.id, 'an existing global fact is a duplicate in a workspace');
+  assert.equal(S.listFacts().filter((f) => /edge global fact/i.test(f.text)).length, 1);
+  const r = await S.addFact('Edge research-only fact about zebras', { ws: 'research' });
+  assert.ok(!S.factsFor('coding').some((f) => f.id === r.id) && S.factsFor('research').some((f) => f.id === r.id));
+  const rd = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  assert.match(rd('tools.mjs'), /factsFor\(ws\)\.filter\(\(f\) => w\.every/, 'forget_fact about: global + active workspace only');
+}
+
 // Wiring: the tool, the Live whitelist, the prompt, Task History, the panel state and the voice shortcut.
 {
   const rd = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');

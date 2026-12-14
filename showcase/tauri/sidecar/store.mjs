@@ -492,7 +492,8 @@ export async function addFact(text, { ws } = {}) {
   const t = String(text).trim().replace(/\s+/g, ' ').slice(0, 240);
   const key = t.toLowerCase().replace(/[^a-z0-9 ]/g, '');
   const facts = loadMemory().facts;
-  const same = facts.find((f) => (f.ws ?? null) === scope && f.text.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key);
+  // The same words already known globally are known everywhere: no scoped copy of a global fact.
+  const same = facts.find((f) => (!f.ws || f.ws === scope) && f.text.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key);
   if (same) { same.updatedAt = Date.now(); await saveMemory(); return same; }
   const f = { id: newId('f'), text: t, createdAt: Date.now(), ...(scope ? { ws: scope } : {}) };
   facts.push(f);
