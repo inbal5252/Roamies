@@ -485,14 +485,16 @@ export async function applySynced({ commitments, facts }, basis) {
 export const FACT_CAP = 150;
 export const listFacts = () => loadMemory().facts.slice();
 
-/** Saves a fact; a near-duplicate of an existing one replaces it instead of piling up. */
-export async function addFact(text) {
+/** Saves a fact; a near-duplicate of an existing one replaces it instead of piling up. `ws` (a workspace id other than
+ *  everyday) keeps the fact to that workspace; facts without one are global. */
+export async function addFact(text, { ws } = {}) {
+  const scope = ws && ws !== 'everyday' ? String(ws) : null;
   const t = String(text).trim().replace(/\s+/g, ' ').slice(0, 240);
   const key = t.toLowerCase().replace(/[^a-z0-9 ]/g, '');
   const facts = loadMemory().facts;
-  const same = facts.find((f) => f.text.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key);
+  const same = facts.find((f) => (f.ws ?? null) === scope && f.text.toLowerCase().replace(/[^a-z0-9 ]/g, '') === key);
   if (same) { same.updatedAt = Date.now(); await saveMemory(); return same; }
-  const f = { id: newId('f'), text: t, createdAt: Date.now() };
+  const f = { id: newId('f'), text: t, createdAt: Date.now(), ...(scope ? { ws: scope } : {}) };
   facts.push(f);
   if (facts.length > FACT_CAP) facts.splice(0, facts.length - FACT_CAP); // oldest go first
   await saveMemory();
@@ -503,8 +505,10 @@ export async function addFact(text) {
 // what's being talked about, then the most recently used. Keeps the prompt small as memory grows.
 const STOP = new Set('the a an and or but to of in on at for with is are was were be it this that my me i you your his her its our their what how when where why can do does just like about from have has had will would should could not no yes so if then than'.split(' '));
 const words = (t) => new Set(String(t).toLowerCase().match(/[a-z0-9]{3,}/g)?.filter((w) => !STOP.has(w)) ?? []);
-export function pickFacts(context = '', limit = 40) {
-  const facts = loadMemory().facts;
+/** The facts one workspace can see: the global ones (no `ws`) and its own. No workspace → the global ones. */
+export const factsFor = (ws) => loadMemory().facts.filter((f) => !f.ws || f.ws === ws);
+export function pickFacts(context = '', limit = 40, { ws } = {}) {
+  const facts = factsFor(ws);
   if (facts.length <= limit) return facts.slice();
   const ctx = words(context), byNew = facts.slice().sort((a, b) => (b.updatedAt ?? b.createdAt) - (a.updatedAt ?? a.createdAt));
   const chosen = new Set(byNew.slice(0, 8).map((f) => f.id));
