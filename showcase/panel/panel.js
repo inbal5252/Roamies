@@ -730,6 +730,9 @@
     return [head, tabPanel('model-panel', t, ...(t === 'hybrid' ? [hybrid] : t === 'crew' ? [crew] : t === 'backups' ? [backups] : [group('Chat model', null, null,
       select ?? el('p', { className: 'empty', textContent: 'Sign in on the Accounts tab first.' }),
       effortRow('default', model, true),
+      state.geminiLiveVoice && state.geminiVoices?.length ? el('div', { className: 'setting' }, el('p', { className: 'sub', textContent: 'Live voice' }),
+        el('span', { className: 'px field select' }, el('select', { 'aria-label': 'Gemini Live voice', 'data-k': 'gemlivevoice', on: { change: (e) => act(`gemlivevoice:${e.target.value}`) } },
+          state.geminiVoices.map((g) => el('option', { value: g.id, textContent: `${g.id} · ${g.style}`, selected: g.id === state.geminiLiveVoice }))))) : null,
       toggle('Lite mode', 'For small or local models. Fewer features.', state.lite, () => act('lite'), 'lite'))]))];
   }
   // Hybrid models: a fast default for chatting, and the jobs that switch to a model picked here, then back. Shown once

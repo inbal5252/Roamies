@@ -8,6 +8,7 @@ import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
 import { createCamera } from './camera.mjs';
+import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
@@ -153,6 +154,7 @@ const DEFAULTS = {
   fishLongModel: null, fishLongAfter: FISH_LONG_AFTERS[1], fishLongApp: false,
   fishVoices: {}, // look → a Fish Audio voice ID the user pasted in Settings (else the look's own, LOOKS)
   geminiVoices: {}, // look → the Gemini voice it speaks in, where picked in the setup guide or the panel (else GEMINI_LOOK_VOICES)
+  geminiLiveVoice: LIVE_DEFAULT_VOICE, // the voice of the Gemini Live models (geminilive.mjs)
   geminiModel: GEMINI_MODEL, // Flash Lite (quick, cheaper) or Flash (studio quality)
   avatarPin: null, // where the user pinned the Roamie: {corner, x, y, margin}, or null to follow the cursor
 };
@@ -267,6 +269,9 @@ let voiceProblemAt = 0;
 // Beats made on this computer (a Gemini voice's, or a Fish voice the app doesn't ship) are kept, so each voice
 // and model's are only made once.
 const BEAT_DIR = path.join(DATA_DIR, 'beats');
+// Gemini Live models (text in, their own voice out): one socket for the chat, the key read as the Gemini voice reads it.
+const liveChat = createLiveChat({ getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data) });
+const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
 const speech = createSpeaker({
   beatStore: { read: (name) => readJson(path.join(BEAT_DIR, `${name}.json`)), write: (name, data) => writeJson(path.join(BEAT_DIR, `${name}.json`), data) },
   emit: (m) => ui(m),
@@ -554,8 +559,8 @@ let retryNext = null;
 // The subagents that can be handed work now: the models picked for them, else hybrid's for their kind of job.
 const crewNow = () => (config.subagents ? activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null) : []);
 const hybridActive = () => !!config.hybrid && hybridOn(config.heavy);
-const runnableSpec = (p, id) => canRun(p, id) || (p === 'local' && !!signedIn.get('local') && !!parseLocalModelId(id ?? ''));
-const crewSpec = (p, id) => runnableSpec(p, id) || canRunText(p, id);
+const runnableSpec = (p, id) => !(p === 'gemini' && isLiveModel(id)) && canRun(p, id) || (p === 'local' && !!signedIn.get('local') && !!parseLocalModelId(id ?? ''));
+const crewSpec = (p, id) => runnableSpec(p, id) || (!(p === 'gemini' && isLiveModel(id)) && canRunText(p, id));
 const modelName = (id) => getModel(id)?.name ?? id;
 const pickOf = (provider, model, slot) => ({ provider, model, spec: `${provider}:${model}`, slot });
 const defaultSpecPick = () => { const d = defaultPick ?? { provider: config.provider, model: config.model }; return pickOf(d.provider, d.model, 'default'); };
@@ -1562,7 +1567,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   // Voice: the socket opens now, while the model thinks; sentences are spoken as soon as each is ready. A turn the app
   // starts itself (a reminder, an agent's report, a focus nudge) is in Fish's long-reply model throughout if they chose so (#222).
   const byApp = !intro && (!!news || String(text).startsWith('(System'));
-  const voice = VOICE_ON() ? speech.start({ long: byApp && !!config.fishLongApp }) : (speech.stop(), null);
+  // A Gemini Live model speaks for itself: its audio goes straight to the overlay, not through the voice service.
+  const liveOut = onLiveModel() ? (speech.stop(), livePlayback({ emit: ui, stop: () => speech.stop(), id: `gl${requestNo + 1}-${Date.now().toString(36)}` })) : null;
+  const voice = liveOut ?? (VOICE_ON() ? speech.start({ long: byApp && !!config.fishLongApp }) : (speech.stop(), null));
   turnVoice = voice;
   if (voice && intro) guideVoices.add(voice.id);
   const spoken = voice && new SpeechText((t) => voice.say(t), speech.localOpts?.());
@@ -1634,7 +1641,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const ctl = controller;
     const lookups = new Set();
     watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
-    for await (const e of agentEvents(agent.prompt(content))) {
+    // Live models get the words only (no pictures or tools yet); the rest of the loop is the same.
+    const events = liveOut ? liveEvents(liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}` }), sent, { player: liveOut, signal: ctl.signal }) : agentEvents(agent.prompt(content));
+    for await (const e of events) {
       watch.event(e);
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
       if (e.type === 'tool_call_start' && e.name === LOAD_TOOLS) { lookups.add(e.toolCallId); continue; }
@@ -1738,7 +1747,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     if (retryNext) ui({ kind: 'agent', e: { type: 'done' } });
     else if (controller.signal.aborted && quiet) ui({ kind: 'agent', e: { type: 'done' } });
     else {
-      const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
+      const msg = stalled ? stallMessage() : controller.signal.aborted ? 'Okay, stopping.' : err?.live ? err.message : aloud(problem('reply', err, { who: PROVIDER_LABELS[config.provider] }));
       console.error('prompt failed', err);
       ui({ kind: 'agent', e: { type: 'error', message: msg, speech: voice?.id ?? null } });
     }
@@ -2443,6 +2452,7 @@ function panelState() {
     replies: VOICE_ON() ? 'voice' : 'text', keepReplies: !!config.keepReplies, tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishLongModel: config.fishLongModel, fishLongAfter: config.fishLongAfter, fishLongAfters: FISH_LONG_AFTERS, fishLongApp: !!config.fishLongApp, fishVoice: config.fishVoices?.[config.look] ?? null, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
     geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
+    geminiLiveVoice: onLiveModel() ? config.geminiLiveVoice || LIVE_DEFAULT_VOICE : null, // set only while a Gemini Live model is the chat model
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
     studio: tts().local ? studioState() : null,
     voice: VOICE_OK ? {
@@ -2727,6 +2737,7 @@ async function onMenu(id, via) {
   else if (id === 'geminikey_remove') removeVoiceKey('gemini');
   else if (id.startsWith('tts:')) setTts(id.slice(4));
   else if (id.startsWith('geminivoice:')) setGeminiVoice(id.slice(12));
+  else if (id.startsWith('gemlivevoice:') && GEMINI_VOICES.some((x) => x.id === id.slice(13))) { config.geminiLiveVoice = id.slice(13); saveConfig(); menu(); }
   else if (id === 'fishvoice_reset') setFishVoice(null);
   else if (id.startsWith('studiovoice:')) setStudioVoice(id.slice(12));
   else if (id === 'voicestudio_check') { await speech.checkLocal(); menu(); if (onboarding) obState(); }
