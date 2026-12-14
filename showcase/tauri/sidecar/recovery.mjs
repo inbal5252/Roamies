@@ -41,8 +41,8 @@ export function classifyFailure(end) {
     return mk('limit', false, false, `The model for ${who.toLowerCase()} ${why}, so this step could not be finished.`);
   }
   // A start that failed for another reason cannot be fixed by trying again; an agent that failed for an unknown reason gets one retry.
-  if (startError) return mk('unknown', false, false, `${who} could not start this step${reason ? `: ${reason.slice(0, 120)}` : ''}.`);
-  return mk('unknown', true, false, `${who} did not finish this step${reason ? ` (${reason.slice(0, 120)})` : ''}.`);
+  if (startError) return mk('unknown', false, false, `${who} could not start this step.`);
+  return mk('unknown', true, false, `${who} did not finish this step.`);
 }
 
 /** What next, given the report and how many attempts the step has used (the one that just failed counts):
