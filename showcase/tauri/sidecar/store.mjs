@@ -482,7 +482,7 @@ export async function applySynced({ commitments, facts }, basis) {
 
 // ---------- facts (long-term memory about the user) ----------
 
-const FACT_CAP = 150;
+export const FACT_CAP = 150;
 export const listFacts = () => loadMemory().facts.slice();
 
 /** Saves a fact; a near-duplicate of an existing one replaces it instead of piling up. */
