@@ -249,6 +249,10 @@
     if (s.state === 'ready' && ix && ix.state && ix.state !== 'idle') status = { listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', executing: ix.label || 'Working…' }[ix.state] ?? status;
     if (ix?.state) now.dataset.ix = ix.state; else delete now.dataset.ix;
     if ($('status-text').textContent !== status) $('status-text').textContent = status;
+    // The workspace, as a small badge beside the status (nothing in everyday).
+    const wsName = state.workspace && state.workspace.id !== 'everyday' ? state.workspace.name : '';
+    const badge = $('ws-badge');
+    if (badge && badge.textContent !== wsName) { badge.textContent = wsName; badge.hidden = !wsName; }
     if (status !== s.text || clipped($('status-text'))) now.dataset.tip = s.text;
     else delete now.dataset.tip;
     now.setAttribute('aria-label', s.text);

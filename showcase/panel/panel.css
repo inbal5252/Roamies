@@ -80,6 +80,7 @@ body { font-size: var(--t-body); letter-spacing: -.025em; }
 #title { text-shadow: none; margin: 0; font: 900 1.75rem/1.1 var(--display); color: var(--ink); }
 .readiness { display: grid; grid-template-columns: min(42%, 8rem) minmax(0, 1fr); align-items: center; gap: 8px; margin-top: 4px; font-size: var(--t-small); color: var(--ink-3); }
 #now { display: inline-flex; align-items: center; gap: 7px; }
+#ws-badge { flex: none; padding: 1px 6px; border-radius: 999px; font-size: 0.85em; color: var(--ink-2); background: var(--clear); }
 #now[data-state=ready] { color: var(--accent); }
 #now::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: currentColor; color: inherit; }
 .head button, #head-model, .navi, .quick button {
