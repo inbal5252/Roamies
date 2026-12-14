@@ -62,3 +62,18 @@ console.log('skipallow: ok');
   fs.rmSync(workdir, { recursive: true, force: true });
   console.log('workdir tests: passed');
 }
+
+// Blocked things stay blocked with skip on (the default now): secrets, system paths and sudo never run and never ask.
+{
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'skipallow-block-'));
+  const asked = [];
+  const { tools } = createTools({ ...base, ask: async (o) => { asked.push(o.placeholder); return 'yes'; }, workdir, skipAllow: () => true });
+  const get = (n) => tools.find((t) => t.name === n);
+  await assert.rejects(get('run_command').execute({ command: 'sudo ls' }, undefined), /Blocked for safety/, 'sudo blocked');
+  await assert.rejects(get('run_command').execute({ command: 'cat ~/.ssh/id_rsa' }, undefined), /./, 'secret read via shell blocked');
+  await assert.rejects(get('read_file').execute({ path: '~/.ssh/id_rsa' }, undefined), /./, 'secret file read blocked');
+  await assert.rejects(get('write_file').execute({ path: '/etc/hosts', content: 'x' }, undefined), /./, 'system path write blocked');
+  assert.deepEqual(asked, [], 'BLOCK never asks');
+  fs.rmSync(workdir, { recursive: true, force: true });
+  console.log('skipallow block tests: ok');
+}

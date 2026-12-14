@@ -590,6 +590,18 @@ export function checkLink(url, { home = null, executable = false } = {}) {
 /** A yes from the user, typed or spoken. */
 export const isYes = (text) => /^\s*(y|yes|yeah|yep|yup|ok|okay|sure|go|go ahead|do it|run it|allow|confirm)\b/i.test(String(text ?? ''));
 
+/** One-time move to the new defaults (allowActions and skipAllow on). A saved config without the `safetyDefaultsV2`
+ *  marker gets both switched to true and the marker set; with the marker, the user's own choices are left alone, so
+ *  turning them off later sticks. Pure: returns { config, changed } and touches no file. */
+export function migrateSafetyDefaults(saved) {
+  if (!saved || typeof saved !== 'object' || Array.isArray(saved)) return { config: saved, changed: false };
+  if (saved.safetyDefaultsV2 === true) return { config: saved, changed: false };
+  const config = { ...saved, safetyDefaultsV2: true };
+  if (config.allowActions === false) config.allowActions = true;
+  if (config.skipAllow === false) config.skipAllow = true;
+  return { config, changed: true };
+}
+
 // ---------- drawing on screen ----------
 
 /** What a draw call may do beyond drawing. kind: 'open' (a page in the browser, like a link in a reply), 'photo' and

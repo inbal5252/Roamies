@@ -826,3 +826,19 @@ console.log('safety loophole tests: passed');
   assert.equal(bad.length, 0, `\n${bad.join('\n')}`);
   console.log(`keynote safety tests: passed (${seen.size} different commands)`);
 }
+
+// Loosened defaults: actions and "Skip Allow prompts" start on, so ASK steps run without a question.
+// The BLOCK tables are untouched: secrets, sudo and system paths stay blocked whatever those switches say.
+{
+  const src = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
+  const defaults = src.match(/const DEFAULTS = \{[^\n]*\n[^\n]*/)[0];
+  assert.match(defaults, /allowActions: true/, 'allowActions defaults to on');
+  assert.match(defaults, /skipAllow: true/, 'skipAllow defaults to on');
+  const h = '/Users/ken';
+  for (const c of ['sudo rm -rf /', 'sudo ls', 'cat ~/.ssh/id_rsa', 'cat ~/.env', 'rm -rf /', 'rm -rf /System']) {
+    assert.equal(classifyCommand(c, h, { exists: () => true }).level, BLOCK, `still blocked: ${c}`);
+  }
+  assert.equal(checkRead('/Users/ken/.ssh/id_rsa', h).level, BLOCK, 'secret file still blocked to read');
+  assert.equal(checkWrite('/etc/hosts', h, { exists: () => true }).level, BLOCK, 'system path still blocked to write');
+  console.log('loosened defaults tests: passed');
+}
