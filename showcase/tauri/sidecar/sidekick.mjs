@@ -796,8 +796,20 @@ const agents = createAgents({
 // Everything is built here and used only by start_mission, voice stop and the news desk; a failure in any of it is caught
 // and never reaches a normal chat turn.
 let missionAsks = 0; // prompts open right now (several mission agents can ask at once)
+// Reads a mission approval aloud (showAsk only says a generic line). With spoken replies showAsk already adds "say yes or no", so only
+// the question is added; held while Live is on, like the milestones. Control characters stripped, clipped to 160. Never throws.
+function speakMissionAsk(opts) {
+  try {
+    if (!opts?.choices || live.on || onLiveModel()) return;
+    const q = String(opts.placeholder ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!q) return;
+    const line = q.length > 160 ? `${q.slice(0, 159).trimEnd()}…` : q;
+    speakLine(config.replies === 'voice' ? line : `${line} Say yes or no.`, 'concerned');
+  } catch { /* speaking is a bonus; never blocks the question */ }
+}
 // A mission's yes/no goes through the same prompt as every other "always ask" (showAsk: buttons, spoken, answerable by voice).
 async function missionAsk(opts, signal) {
+  speakMissionAsk(opts);
   missionAsks++; try { missions.setAwaiting(true); } catch { /* best effort */ }
   try { const v = await ask(opts, signal); return v === true || (typeof v === 'string' && isYes(v)); }
   finally { missionAsks--; try { missions.setAwaiting(missionAsks > 0); } catch { /* best effort */ } }
