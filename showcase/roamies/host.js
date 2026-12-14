@@ -664,8 +664,39 @@
     // A live conversation started or ended (sidecar live.mjs): replies are heard, not captioned (agent.js), meanwhile.
     // liveSpoken: replies are said out loud, so their bubbles can go (with replies as text only, they stay).
     else if (m.kind === 'live') { Roamie.live = !!m.on; Roamie.liveSpoken = !!m.on && !!m.spoken; Roamie.sfx?.play(m.on ? 'listen' : 'tick'); }
+    else if (m.kind === 'state') showState(m);
     else if (m.kind === 'front_window') Roamie.sidebar?.front(m);
   };
+
+  // ---------- interaction state: one small dot (a text only while a tool runs) ----------
+  // The sidecar's single derived state (interactionstate.mjs): listening / thinking / speaking / executing; nothing when idle.
+  // Fixed at the bottom centre and click-through, so it never moves or covers anything. Can never break a message.
+  const STATE_COLOR = { listening: '#4ea1ff', thinking: '#b48cff', speaking: '#3ddc97', executing: '#ffb547' };
+  let stateEl = null;
+  function showState(m) {
+    try {
+      if (!stateEl) {
+        const st = document.createElement('style');
+        st.textContent = `.ix-state { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 6px;
+  max-width: 60vw; pointer-events: none; opacity: 0; transition: opacity .18s; font: 500 11px/1 var(--roam-mono, ui-monospace, monospace); color: var(--roam-muted, #aaa); }
+.ix-state.on { opacity: .85; }
+.ix-state i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ix, #888); box-shadow: 0 0 6px var(--ix, #888); animation: ix-pulse 1.6s ease-in-out infinite; }
+.ix-state span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@keyframes ix-pulse { 50% { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .ix-state i { animation: none; } }`;
+        document.head.appendChild(st);
+        stateEl = document.createElement('div');
+        stateEl.className = 'ix-state'; stateEl.setAttribute('aria-hidden', 'true');
+        stateEl.append(document.createElement('i'), document.createElement('span'));
+        document.body.appendChild(stateEl);
+      }
+      const color = STATE_COLOR[m.state];
+      stateEl.classList.toggle('on', !!color);
+      stateEl.dataset.state = m.state || 'idle';
+      if (color) stateEl.style.setProperty('--ix', color);
+      stateEl.lastChild.textContent = m.state === 'executing' ? String(m.label || 'Working') : '';
+    } catch { /* an indicator must never break a message */ }
+  }
 
   // ---------- Esc ----------
   // While it's on screen, Esc stops an answer (and the voice), or sends it away when it's idle. The shell holds a

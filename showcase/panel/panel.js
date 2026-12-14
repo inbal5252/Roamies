@@ -242,8 +242,12 @@
     const now = $('now');
     now.dataset.state = s.state;
     const progress = state.loggingIn && s.text.match(/(\d+)%/);
-    const status = !state.loggingIn || state.busy ? s.text : progress ? `↓ ${progress[1]}%`
+    let status = !state.loggingIn || state.busy ? s.text : progress ? `↓ ${progress[1]}%`
       : /browser/i.test(s.text) ? 'Use browser' : 'Signing in…';
+    // The one interaction state (interactionstate.mjs): when ready but listening or speaking, say so; the busy text already says what it's doing.
+    const ix = state.interaction;
+    if (s.state === 'ready' && ix && ix.state && ix.state !== 'idle') status = { listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…', executing: ix.label || 'Working…' }[ix.state] ?? status;
+    if (ix?.state) now.dataset.ix = ix.state; else delete now.dataset.ix;
     if ($('status-text').textContent !== status) $('status-text').textContent = status;
     if (status !== s.text || clipped($('status-text'))) now.dataset.tip = s.text;
     else delete now.dataset.tip;
