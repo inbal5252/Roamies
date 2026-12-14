@@ -147,7 +147,7 @@ assert.ok(!/execFileSync\('id', \['-F'\]\)/.test(side), 'no id -F lookup for the
 assert.match(side, /const BUTLER_PERSONA = `/, 'the persona is one named constant');
 assert.match(side, /const REPLY_LANGUAGE = 'English';/, 'the reply language is one named constant');
 for (const prompt of [text, voice]) {
-  assert.match(prompt, /personal butler \(she\/her\)\. Be warm, concise and proactive/, 'the butler persona is in the prompt');
+  assert.match(prompt, /Jarvis, .*personal butler\. You are male \(he\/him\).*Be warm, concise and proactive/, 'the butler persona is in the prompt');
   assert.match(prompt, /just do it instead of asking permission first/, 'the butler acts without asking permission');
   assert.match(prompt, /approval and safety rules below still apply in full/, 'the persona keeps the safety rules');
   assert.match(prompt, /Reply language: always reply to Alex in English, even if she writes or speaks in another language/, 'the reply language line is explicit');
