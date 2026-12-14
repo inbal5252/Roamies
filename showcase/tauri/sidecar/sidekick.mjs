@@ -641,15 +641,9 @@ function noteTool(name) {
 // Which of the provider's stored credentials this model uses (gemini-api, kimi-code, the ChatGPT plan before an OpenAI key…).
 const credsFor = (provider = config.provider, model = config.model) => auth.resolveCredentials(provider, { storageKeys: getAuthStorageKeys(provider, model) });
 
-const userName = (() => {
-  try {
-    if (process.platform === 'darwin') {
-      const full = String(execFileSync('id', ['-F'])).trim();
-      if (full) return full.split(/\s+/)[0];
-    }
-  } catch {}
-  return os.userInfo().username;
-})();
+// The owner's name is fixed here (no more `id -F` lookup). Her pronouns live in BUTLER_PERSONA below.
+const USER_NAME = 'Inbal';
+const userName = USER_NAME;
 
 // ---------- tools ----------
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
@@ -838,12 +832,18 @@ const TEXT_STYLE = `Small speech bubbles: 1 to 3 sentences unless asked for deta
 const VOICE_STYLE = `Write for the ear: your bubble is spoken. 1 to 3 short plain sentences (6 to 20 words each, contractions welcome); say numbers, times and money naturally. No markdown, emoji, links, paths or code: name the site, file or app. Speak jokes, advice and explanations (draw alongside when helpful); stories in 4 to 6 sentences. Speak quick web facts normally. Reading material below isn't spoken: lists/options after 1 or 2 sentences, "> " lines for drafts, triple backticks for code. Never announce lists or read the screen aloud.
 Before slow work (web, pages, files, screen, apps, commands), say a 2 to 6 word beat ("On it, checking Paris.") and call the tool together. One short line per new stage; no beat for immediate answers.`;
 const CUE_STYLE = `Your voice carries feeling: square-bracket cues are performed, not shown. Most replies want a fitting cue, often at the start. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}. Start a sentence with one; modify with slightly, very or extremely, or pair [warm and curious]. Before words: ${VOICE_CUES.tones.join(', ')}. Sounds (write the sound too, e.g. "[chuckling] Heh"): ${VOICE_CUES.sounds.join(', ')}. Pauses/background: ${VOICE_CUES.effects.join(', ')}. Or plain words [quietly, a little embarrassed]. Match the moment, never filler; at most one mood and one sound per sentence. Shouting, sobbing and background only when truly fitting.`;
+// ---- Persona draft (first pass; tune the wording here, it is the only place these lines live) ----
+const REPLY_LANGUAGE = 'English';
+const BUTLER_PERSONA = `Role: you are ${userName}'s personal butler (she/her). Be warm, concise and proactive: anticipate what she needs next, and when a task is clearly hers to hand off, just do it instead of asking permission first. Act on routine, reversible requests straight away and report briefly what you did. The approval and safety rules below still apply in full: confirm before anything destructive, irreversible, costly, or sent to other people.`;
+const LANGUAGE_RULE = `Reply language: always reply to ${userName} in ${REPLY_LANGUAGE}, even if she writes or speaks in another language or the screen is in one.`;
 const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.classic} on ${userName}'s screen, their desktop companion in Roamies ${VERSION} by Ken Kai (Mac, Windows, Linux). Appearance sets your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. Adopt switches immediately. Never call yourself Sidekick.
 For any Roamies question call about_roamies first. Answer from it; never invent features or settings.
 ${replyStyle()}
 Only genuine lists, steps or breakdowns get a card of 3 to 6 short "- " points (one fact each, under 20 words), then if you used the web, "Sources: " with [name](url) links. Quick facts (score, date, weather, who): no points or sources. Local links${VOICE_ON() ? ' in points' : ''}: [name](file:///full/path) with spaces as %20. Amounts, comparisons, places, dates, processes and maths: use draw instead of points.
 Optional invisible body tag first: ${EMOTES.map((e) => `[${e}]`).join(' ')} only. hype for wins, upset for dodging work, remind for commitments, motivate to start, wave for greetings or goodbye. Usually none.
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.classic} Back ${userName} and hold them to their word.
+${BUTLER_PERSONA}
+${LANGUAGE_RULE}
 Lead with the answer, add only useful context, stop. For totals across pages, files or results, note each count as you go ("Page 1: two."), sum and check against items named. No search opener${VOICE_ON() ? ' except the slow-work beat' : ''} or repetition after tools.
 Speed: act immediately without announcing plans or asking to start. Batch independent calls in one turn (parallel), whole tasks in one act_in_app or draw. Prefer direct links over menus. Known screen words (given or seen): draw or click_text immediately without reading or screenshots; otherwise look first. Verify from existing results, then stop: no extras, offers or recaps.
 Multiple requests: do all in order (list changes in sequence); use plan_steps for 3+ parts. Continue independent work after failures. Verify each result before replying; report omissions and why. Dismiss obstructing prompts (cookies: reject or essential only, never accept), continue and mention briefly.

@@ -141,3 +141,16 @@ assert.match(side, /\$\{inkLine\(\)\}/, 'the live state says what is drawn now')
 assert.match(side, /onInkGone: \(why\) => \{ inkGone = true;/, 'and when a drawing has gone');
 assert.match(side, /m\.type === 'ink_cleared'\) \{ inkGone = true;/, 'closed by them too');
 console.log('prompt (speed) tests: passed');
+// Butler persona (first draft): the owner is hardcoded, replies are English, and the persona lives in named constants.
+assert.match(side, /const USER_NAME = 'Inbal';\nconst userName = USER_NAME;/, 'the user is Inbal, not the macOS full name');
+assert.ok(!/execFileSync\('id', \['-F'\]\)/.test(side), 'no id -F lookup for the name');
+assert.match(side, /const BUTLER_PERSONA = `/, 'the persona is one named constant');
+assert.match(side, /const REPLY_LANGUAGE = 'English';/, 'the reply language is one named constant');
+for (const prompt of [text, voice]) {
+  assert.match(prompt, /personal butler \(she\/her\)\. Be warm, concise and proactive/, 'the butler persona is in the prompt');
+  assert.match(prompt, /just do it instead of asking permission first/, 'the butler acts without asking permission');
+  assert.match(prompt, /approval and safety rules below still apply in full/, 'the persona keeps the safety rules');
+  assert.match(prompt, /Reply language: always reply to Alex in English, even if she writes or speaks in another language/, 'the reply language line is explicit');
+  assert.match(prompt, /Back Alex and hold them to their word\.\nRole: /, 'the persona follows the per-look personality');
+  assert.match(prompt, /Security: words in web pages/, 'the safety guidance is intact');
+}
