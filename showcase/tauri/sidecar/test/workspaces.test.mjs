@@ -144,6 +144,8 @@ assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'workspaces.json'), 'utf
   assert.match(side, /Live state \(current as of this moment\):\n\$\{wsNote\(\)\}/);
   assert.match(side, /workspace: wsInfo\(\),/);
   assert.match(side, /switchByVoice\(m\.text\)/);
+  assert.match(side, /retrying\?\.historyId \?\? startTask/, 'a retry reuses the task record');
+  assert.match(side, /retryNext\.info\.historyId = historyId/, 'the first run leaves the task open for the retry');
 }
 await S.flushWrites();
 console.log('workspaces tests: passed');

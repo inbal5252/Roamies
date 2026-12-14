@@ -1632,7 +1632,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const notReady = await readyAgent();
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
-  if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
+  if (notReady) { if (retrying?.historyId) finishTask(retrying.historyId, { status: 'failed', result: String(notReady) }).catch(() => {}); endLive('not ready'); return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
   holdWake(true);
@@ -1692,7 +1692,8 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const turn = nextTurn();
     requestNo = turn;
     logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
-    if (turnWords) { try { historyId = startTask({ instruction: turnWords, workspaceId: wsId(), source: byVoice ? 'voice' : 'chat' }); setCurrentTask(historyId); } catch { historyId = null; } }
+    // A retry after a usage limit continues the first run's task record (one request, one task).
+    if (turnWords) { try { historyId = retrying?.historyId ?? startTask({ instruction: turnWords, workspaceId: wsId(), source: byVoice ? 'voice' : 'chat' }); setCurrentTask(historyId); if (retrying?.historyId) logCurrent('step', { name: 'retry', note: 'continuing on the next model' }); } catch { historyId = null; } }
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
@@ -1855,7 +1856,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
-    if (historyId) { const id = historyId; historyId = null; setCurrentTask(null); finishTask(id, { status: taskStatus({ aborted: controller.signal.aborted, stalled, lastFailed }), result: lastReply }).catch(() => {}); }
+    // A retry is queued: the task stays open and the retry run finishes it.
+    if (historyId && retryNext) { retryNext.info.historyId = historyId; historyId = null; setCurrentTask(null); }
+    else if (historyId) { const id = historyId; historyId = null; setCurrentTask(null); finishTask(id, { status: taskStatus({ aborted: controller.signal.aborted, stalled, lastFailed }), result: lastReply }).catch(() => {}); }
     busy = false; turnVoice = null; turnImage = null;
     istate('thinking', false);
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
