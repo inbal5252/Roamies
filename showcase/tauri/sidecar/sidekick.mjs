@@ -32,7 +32,8 @@ import {
   touchFacts, forDisk, forProvider, isUserRequest, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
-import { briefNote } from './brief.mjs';
+import { briefDay, briefNote, briefTimeText, findCalendar, parseBriefTime, timedBriefDue, timedBriefNote } from './brief.mjs';
+import { parseLocation, todaysWeather } from './weather.mjs';
 import { CHECK_MS, DEFAULT_DISTRACTIONS, check as focusCheck, nudgeNow, parseDistractions, startBlock } from './focus.mjs';
 import { saveCardImage } from './cardimage.mjs';
 import { cleanWakeName, wakeName } from './wakename.mjs';
@@ -2461,7 +2462,7 @@ function panelState() {
       mics: mics.list, mic: config.mic ?? '', micAuto: mics.list.find((x) => x.id === mics.auto)?.name ?? '',
       download: NEEDS_MODEL && config.voice && !voiceReady() ? { status: voiceModel.status, pct: voiceModel.total ? Math.floor((voiceModel.done / voiceModel.total) * 100) : 0, size: sizeLabel() } : null,
     } : null,
-    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
+    sound: !!config.sound, volume: volumeNow(), actions: !!config.allowActions, skipAllow: !!config.skipAllow, lite: !!config.lite, hybrid: { on: !!config.hybrid, jobs: JOB_KINDS.map((j) => ({ ...j, value: parseSpec(config.heavy?.[j.kind])?.spec ?? '' })), active: routed?.spec ?? '' }, subagents: { on: !!config.subagents, delegate: DELEGATE_MODES.includes(config.delegate) ? config.delegate : 'ask', crew: SUBAGENTS.map((s) => { const c = activeCrew(config.crew, crewSpec, hybridActive() ? config.heavy : null).find((x) => x.id === s.id); return { id: s.id, label: s.label, hint: s.hint, value: parseSpec(config.crew?.[s.id])?.spec ?? '', via: c?.via ?? '', uses: c?.spec.spec ?? '' }; }) }, efforts: Object.fromEntries(SLOTS.map((k) => [k, config.efforts?.[k] ?? ''])), fallbacks: { on: !!config.backups, slots: [0, 1].map((i) => parseSpec(config.fallbacks?.[i])?.spec ?? ''), limited: limits.list().filter((l) => !l.key.includes(':') && (isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? l.key, until: l.until })), unavailable: limits.list().filter((l) => !(isQuota(l.kind) || l.kind === 'busy')).map((l) => ({ label: PROVIDER_LABELS[l.key] ?? modelName(l.key.split(':').slice(1).join(':')) ?? l.key, why: becauseOf(l.kind), until: l.until })), using: routed && /^backup/.test(routed.slot ?? '') ? routed.spec : '' }, notch: notchMode(), notchReal: notchScreen, brief: { on: !!config.morningBrief, todoist: !!config.briefTodoist, canTodoist: HANDS_OK, time: briefTimeText(config.briefTime), loc: parseLocation(config.homeLocation) ? `${parseLocation(config.homeLocation).lat}, ${parseLocation(config.homeLocation).lon}` : '' }, focus: HANDS_OK ? { until: focusBlock?.until ?? null, task: focusBlock?.task ?? '', list: distractionList(), custom: !!config.distractions } : null, sync: { dir: config.syncDir || '', at: syncInfo.at, error: syncInfo.error, paused: !!syncInfo.paused }, gameMode: HANDS_OK ? config.gameSidebar !== false : null,
     login: login.supported ? { on: login.on } : null,
     update: { available: update.available, installing: update.installing, checking: update.checking, result: update.result, page: update.page, done: update.done },
     intro: !!intro,
@@ -2791,6 +2792,9 @@ async function onMenu(id, via) {
   else if (id === 'recentactivity') { config.recentActivity = config.recentActivity === false; saveConfig(); if (!config.recentActivity) activity.clear(); menu(); }
   else if (id === 'learnskills') { config.learnSkills = config.learnSkills === false; saveConfig(); if (!config.learnSkills) dropLearn(); menu(); }
   else if (id === 'morningbrief') { config.morningBrief = !config.morningBrief; saveConfig(); menu(); }
+  else if (id.startsWith('brieftime:') && parseBriefTime(id.slice(10)) != null) { config.briefTime = briefTimeText(id.slice(10)); saveConfig(); menu(); briefTick().catch(() => {}); }
+  else if (id === 'homeloc:clear') { delete config.homeLocation; saveConfig(); menu(); }
+  else if (id.startsWith('homeloc:') && parseLocation(id.slice(8))) { config.homeLocation = parseLocation(id.slice(8)); saveConfig(); menu(); }
   else if (id === 'brieftodoist' && HANDS_OK) { config.briefTodoist = !config.briefTodoist; saveConfig(); menu(); }
   else if (id === 'focusstop') stopFocus(true);
   else if (id === 'distractions' && HANDS_OK) {
@@ -3221,6 +3225,26 @@ function scheduleReminders() {
   }, wait);
 }
 scheduleReminders();
+
+// The timed morning briefing (brief.mjs): at briefTime, once a day, spoken unprompted as a system turn of its own (the
+// same path as a reminder's nudge, so it's spoken and shown like any reply). Weather from Open-Meteo, the calendar from
+// a connected calendar MCP server if there is one. A busy chat or no sign-in just waits for the next minute's check.
+let briefing = false;
+async function briefTick() {
+  if (briefing || busy || queued || loggingIn || onboarding || intro || !config.onboarded) return;
+  if (![...signedIn.values()].some(Boolean)) return;
+  if (!timedBriefDue({ on: !!config.morningBrief, time: config.briefTime, lastDay: config.briefDay })) return;
+  briefing = true;
+  try {
+    config.briefDay = briefDay(); saveConfig(); // first, so a slow fetch can't make it run twice
+    if (mcp.status().some((s) => s.enabled)) await Promise.race([mcp.ready(), new Promise((r) => setTimeout(r, 8000))]).catch(() => {});
+    const [weather, calendar] = await Promise.all([todaysWeather(config.homeLocation).catch(() => null), findCalendar(mcp).catch(() => null)]);
+    logLine('brief', { timed: true, weather: !!weather, calendar: !!calendar, todoist: !!config.briefTodoist && HANDS_OK });
+    enqueue(`(${timedBriefNote({ name: userName, weather: weather?.text ?? null, calendar, panel: PANEL, todoist: !!config.briefTodoist, canRead: HANDS_OK })})`);
+  } finally { briefing = false; }
+}
+setInterval(() => briefTick().catch((e) => console.error('brief', e)), 60_000).unref?.();
+setTimeout(() => briefTick().catch((e) => console.error('brief', e)), 15_000).unref?.();
 
 // Scheduled jobs (jobs.mjs): at its time each one starts a background agent, with the usual safety checks and Allow
 // prompts; what it finds comes back as agent news (desk.tick). A recurring job carries on in its last run's folder.

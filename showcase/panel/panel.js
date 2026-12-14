@@ -1090,12 +1090,29 @@
         })),
     ];
   }
+  // When the morning briefing is spoken by itself (a time, default 08:00), and where the weather is for (lat, lon; blank: no weather).
+  function briefTimeRow() {
+    return el('div', { className: 'setting' },
+      el('span', { id: 'lbl-brieftime' }, 'Briefing time', el('small', { textContent: 'I speak it by myself at this time, once a day.' })),
+      el('span', { className: 'px field' }, el('input', { type: 'time', value: state.brief.time || '08:00', min: '04:00', 'aria-labelledby': 'lbl-brieftime', 'data-k': 'brieftime', on: { change: (e) => { if (/^\d\d:\d\d$/.test(e.target.value)) act(`brieftime:${e.target.value}`); } } })));
+  }
+  function homeLocRow() {
+    const input = el('input', { type: 'text', value: state.brief.loc || '', placeholder: 'Latitude, longitude (32.08, 34.78)', 'aria-labelledby': 'lbl-homeloc', 'data-k': 'homeloc', autocomplete: 'off', spellcheck: false, maxLength: 40 });
+    const save = () => { const v = input.value.trim(); if (!v) return act('homeloc:clear'); if (/^-?\d{1,3}(\.\d+)?\s*[,;/\s]\s*-?\d{1,3}(\.\d+)?$/.test(v)) act(`homeloc:${v}`); else input.focus(); };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') save(); });
+    input.addEventListener('change', save);
+    return el('div', { className: 'setting' },
+      el('span', { id: 'lbl-homeloc' }, 'Home location', el('small', { className: 'wrap', textContent: 'For the weather in the briefing (Open-Meteo). Leave blank for none.' })),
+      el('span', { className: 'px field' }, input));
+  }
   // Things I do on my own through the day.
   function routinesTab() {
     const f = state.focus;
     return { body: [
       group('Daily routines', null, null,
         state.brief ? toggle('Morning briefing', 'Start each day with what’s due.', state.brief.on, () => act('morningbrief'), 'morningbrief') : null,
+        state.brief?.on ? briefTimeRow() : null,
+        state.brief?.on ? homeLocRow() : null,
         state.brief?.on && state.brief.canTodoist ? toggle('Include Todoist', 'I open Todoist to read tasks. Stay signed in.', state.brief.todoist, () => act('brieftodoist'), 'brieftodoist') : null,
         f ? el('div', { className: 'setting' },
           el('span', {}, f.until ? 'Focus block running' : 'Focus distractions',
@@ -1543,7 +1560,7 @@
       fallbacks: { on: true, slots: ['gemini:gemini-3.8-flash', ''], limited: [{ label: 'Claude', until: at + 40 * 60e3 }], using: 'gemini:gemini-3.8-flash' },
       // Effort per slot: '' is automatic (low); computer use is set to High, and backup 1 (Gemini, which only thinks at High) too.
       efforts: { default: '', computer: 'high', code: '', agents: '', draw: '', web: '', backup1: 'high', backup2: '' },
-      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, studioSpeak: 'short', mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Roamies', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
+      voice: { on: true, keys: '⌃⌥', ready: true, mac: true, lang: 'auto', langOnline: null, studioSpeak: 'short', mute: true, autoListen: q.has('listen'), listenEvery: false, listenSecs: 8, listenChoices: [3, 5, 8, 10, 15], mics: [{ id: 'BuiltIn', name: 'MacBook Pro Microphone' }, { id: 'airpods', name: 'AirPods Pro' }], mic: '', micAuto: 'MacBook Pro Microphone', wake: !q.has('nowake'), wakeWord: false, wakeName: 'Roamies', download: null }, askKeys: '⌥⌘', brief: { on: true, todoist: false, canTodoist: true, time: '08:00', loc: '32.08, 34.78' }, focus: { until: null, task: '', list: ['YouTube', 'Reddit', 'X', 'Steam', 'Netflix'], custom: false }, sync: { dir: '', at: null, error: null, paused: false }, shortcuts: { talk: { value: 'control+option', pairs: [['control+option', 'Control+Option'], ['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] }, keys: [{ id: 'summon', words: 'Control+Option+S' }, { id: 'snap', words: 'Control+Option+A' }, { id: 'list', words: 'Control+Option+L' }] }, writeKeys: { value: 'option+command', pairs: [['option+command', 'Option+Command'], ['control+command', 'Control+Command'], ['control+shift', 'Control+Shift'], ['option+shift', 'Option+Shift']] },
       sound: true, notch: q.has('notch') || q.has('capsule') ? 'drop' : null, notchReal: q.has('notch'), actions: true, skipAllow: true, login: { on: true },
       update: { available: new URLSearchParams(location.search).has('update') && new URLSearchParams(location.search).get('update') !== 'failed' ? '0.9.1' : null, installing: false, checking: false, result: null },
       intro: false,
