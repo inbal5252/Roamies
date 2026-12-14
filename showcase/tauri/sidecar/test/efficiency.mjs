@@ -27,7 +27,7 @@ export function conversation(commitmentsText = blank) {
     ${section('const livePrompt =', '// Lite mode (#73')}
     ${section("const LIVE_OPEN =", 'const TZ =')}
     ({ withLive, livePrompt, front: s => frontNow = s, clear: () => liveBlocks.clear() })`, {
-    config, createHash, isUserRequest, logLine: noop, pickFacts: () => [], listFacts: () => [], commitmentsText, doneTodayText: blank,
+    config, createHash, isUserRequest, logLine: noop, pickFacts: () => [], listFacts: () => [], factsFor: () => [], wsId: () => 'everyday', wsNote: () => '', commitmentsText, doneTodayText: blank,
     agents: { liveText: blank }, jobsText: blank, fmtWhen: String, skillIndex: blank, mcp: { liveText: blank },
     liveLine: blank, live: null, lookLine: blank, session: null, nameOfLook: blank, inkLine: blank, focusLine: blank, crewLine: blank,
     userName: 'Alex', PANEL: 'the panel', VOICE_OK: true, voiceReady: () => true, HOTKEYS_OK: true, WAKE_OK: true,

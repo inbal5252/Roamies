@@ -132,5 +132,18 @@ assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'workspaces.json'), 'utf
   for (const u of no) assert.equal(W.matchSwitch(u), null, String(u));
 }
 
+// Wiring: the tool, the Live whitelist, the prompt, Task History, the panel state and the voice shortcut.
+{
+  const rd = (f) => fs.readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  const tools = rd('tools.mjs'), side = rd('sidekick.mjs'), { LIVE_PRIORITY, MAX_DECLARATIONS } = await import('../livetools.mjs');
+  assert.match(tools, /name: 'switch_workspace'/);
+  assert.match(tools, /addFact\(text, \{ ws:/);
+  assert.ok(LIVE_PRIORITY.includes('switch_workspace') && LIVE_PRIORITY.length <= MAX_DECLARATIONS);
+  assert.equal(side.split('workspaceId: wsId()').length - 1, 2, 'both startTask call sites');
+  assert.match(side, /pickFacts\(context, 40, \{ ws: wsId\(\) \}\)/);
+  assert.match(side, /Live state \(current as of this moment\):\n\$\{wsNote\(\)\}/);
+  assert.match(side, /workspace: wsInfo\(\),/);
+  assert.match(side, /switchByVoice\(m\.text\)/);
+}
 await S.flushWrites();
 console.log('workspaces tests: passed');

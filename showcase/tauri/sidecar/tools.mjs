@@ -15,6 +15,7 @@ import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
 import { FACT_CAP, addCommitment, addFact, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
+import * as workspaces from './workspaces.mjs';
 import { logCurrent } from './taskhistory.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -1272,11 +1273,25 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         const v = checkFact(text);
         if (v.level !== SAFE) throw new Error(v.reason);
         const before = listFacts(), full = before.length >= FACT_CAP;
-        const f = await addFact(text);
+        const f = await addFact(text, { ws: (() => { try { return workspaces.activeId(); } catch { return 'everyday'; } })() });
         onFacts(f);
         const isNew = !before.some((x) => x.id === f.id);
         return `${isNew ? 'Saved' : 'Already knew'}: ${f.text}${isNew && full ? ' (memory was full, so the oldest fact was dropped)' : ''}.`;
       },
+    },
+    {
+      name: 'switch_workspace',
+      description: 'Switch the working context when the user asks for it ("switch to research", "back to everyday"). workspace: everyday, coding, research or projects. It changes how you work and which saved facts apply from the next message on.',
+      parameters: z.object({ workspace: z.string().min(2).max(40) }),
+      execute: async ({ workspace }) => {
+        try { return `Switched to ${workspaces.switchTo(workspace).name}.`; } catch (e) { return String(e?.message ?? e); }
+      },
+    },
+    {
+      name: 'list_workspaces',
+      description: 'List the workspaces (everyday, coding, research, projects) and which one is active.',
+      parameters: z.object({}),
+      execute: async () => { const a = workspaces.activeId(); return workspaces.listWorkspaces().map((w) => `${w.name}${w.id === a ? ' (active)' : ''}${w.folder ? `, folder ${w.folder}` : ''}`).join('\n'); },
     },
     {
       name: 'forget_fact', description: 'Delete a saved fact that is wrong or that the user asks you to forget. Give id (in the memory section of the <live-state> block) or about: a few words from the fact, which must match exactly one. Say what was removed.',

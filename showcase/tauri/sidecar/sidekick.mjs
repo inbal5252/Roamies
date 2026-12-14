@@ -32,7 +32,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 import {
-  addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, planFold,
+  addFact, applySynced, syncSnapshot, DIR as STORE_DIR, repeatLabel, startOfDay, applyFold, approxTokens, archiveFolded, clearFacts, clearFinished, compactTrigger, fitContext, flushWrites, forgetFact, isSummary, listItems, listFacts, nextDue, pickFacts, factsFor, planFold,
   touchFacts, forDisk, forProvider, isUserRequest, loadLatestSession, newSession, openCommitments, pruneSessions, readJson, saveSession, takeDueReminders, updateCommitment, writeJson,
 } from './store.mjs';
 import { feedbackOf, foldInput, rateTarget, foldPrompt, lessonInput, lessonPrompt, memoryInput, memoryPrompt, oneShot, parseBrain, parseLesson, parseSkill, shouldLearn, skillInput, skillPrompt, soundsWrong, transcript } from './brain.mjs';
@@ -82,6 +82,7 @@ import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
 import { startTask, finishTask, setCurrentTask, logCurrent } from './taskhistory.mjs';
+import * as workspaces from './workspaces.mjs';
 
 console.log = console.info = (...a) => console.error(...a);
 const send = (o) => process.stdout.write(JSON.stringify(o) + '\n');
@@ -109,6 +110,11 @@ const ui = (msg) => {
 // overlay and the panel as { kind: 'state' }. Every call is wrapped: it can never break a turn.
 const interaction = createInteractionState((st) => { try { ui({ kind: 'state', ...st }); panel(); } catch { /* never break a turn */ } });
 function istate(fn, ...args) { try { interaction[fn](...args); } catch { /* never break a turn */ } }
+// Workspaces (workspaces.mjs): every call is wrapped, a fault here falls back to everyday and never breaks a turn.
+const wsId = () => { try { return workspaces.activeId(); } catch { return 'everyday'; } };
+const wsInfo = () => { try { const w = workspaces.getActive(); return { id: w.id, name: w.name }; } catch { return { id: 'everyday', name: 'Everyday' }; } };
+const wsNote = () => { try { const a = workspaces.promptAddendum(); return a ? `${a}\n` : ''; } catch { return ''; } };
+try { workspaces.onChange((w) => { try { ui({ kind: 'workspace', id: w.id, name: w.name }); panel(); } catch { /* never break a turn */ } }); } catch { /* never break a turn */ }
 const toolLabel = (name, args) => { try { return describeTool(name, args ?? {})?.[0] ?? ''; } catch { return ''; } };
 const agentsWorking = new Map(); // background agent id -> title, while it is working
 const ob = (msg) => send({ type: 'onboard', msg });
@@ -947,11 +953,11 @@ let lastFactIds = [];
 let frontNow = ''; // set just before each request (whereNow)
 const crewLine = () => { const t = crewText(crewNow(), (sp) => modelName(sp.model), config.delegate); return t ? `${t}\n` : ''; };
 const livePrompt = (context = '') => {
-  const facts = pickFacts(context, 40), total = listFacts().length;
+  const facts = pickFacts(context, 40, { ws: wsId() }), total = factsFor(wsId()).length;
   lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
-${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}`;
+${wsNote()}${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}`;
   const setup = `${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -1686,7 +1692,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const turn = nextTurn();
     requestNo = turn;
     logLine('request', { turn, model: config.model, chars: text.length, image: !!image, session: session?.id });
-    if (turnWords) { try { historyId = startTask({ instruction: turnWords, source: byVoice ? 'voice' : 'chat' }); setCurrentTask(historyId); } catch { historyId = null; } }
+    if (turnWords) { try { historyId = startTask({ instruction: turnWords, workspaceId: wsId(), source: byVoice ? 'voice' : 'chat' }); setCurrentTask(historyId); } catch { historyId = null; } }
     const use = { t: Date.now(), model: config.model, calls: 0, tools: 0, in: 0, cacheRead: 0, cacheWrite: 0, out: 0 };
     learn = { ok: 0, bad: 0, saved: false }; // for the skill pass: tools that worked, ones that failed
     const soon = frontSoon; frontSoon = null;
@@ -1735,7 +1741,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       watch.event(e);
       if (liveOut) {
         rec.add(e); // the turn goes into the saved chat (saveLiveTurn)
-        if (e.type === 'live_heard') { heardLive += e.text; if (!historyId && heardLive.trim()) { try { historyId = startTask({ instruction: heardLive.trim(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
+        if (e.type === 'live_heard') { heardLive += e.text; if (!historyId && heardLive.trim()) { try { historyId = startTask({ instruction: heardLive.trim(), workspaceId: wsId(), source: 'live' }); setCurrentTask(historyId); } catch { historyId = null; } } if (liveTextOn()) ui({ kind: 'agent', e: { type: 'heard', text: heardLive.trim() } }); continue; }
         if (e.type === 'text_delta' && !liveTextOn()) continue; // transcript off: heard, not shown
       }
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
@@ -2515,6 +2521,7 @@ function panelState() {
     // Wayland: shortcuts are commands bound in the desktop's settings (bind), and there's no Cursor size.
     wayland: WAYLAND, bind: HOTKEYS_OK ? null : BIND,
     interaction: (() => { try { return interaction.get(); } catch { return null; } })(),
+    workspace: wsInfo(),
     status: busy ? { state: 'busy', text: doing ?? 'Thinking' } : loggingIn ? { state: 'busy', text: loginStatus || `Signing in to ${PROVIDER_LABELS[loggingIn]}` } : current ? { state: 'ready', text: 'Ready' } : { state: 'off', text: 'Not signed in' },
     busy, canNew: !busy && !!session?.messages.length,
     // The type-to-ask shortcut, for the Ask button's tooltip (none on Wayland).
@@ -2665,6 +2672,8 @@ function onVoice(m) {
     live.heard = true; live.waiting = false;
     if (!live.on && wantsLive(m.text)) startLive('asked');
     else if (live.on && saysGoodbye(m.text)) live.ending = true;
+    // "Switch to research": answered here, without the model.
+    if (!m.area && switchByVoice(m.text)) return;
     // A plain yes or no to a pending "always ask" prompt answers it, and is not sent on as a new request.
     if (!m.area && voiceAsks.answer(m.text)) return;
     onSpoken(m.text.trim(), m.area);
@@ -3046,6 +3055,16 @@ async function areaSnap() {
 }
 let snapping = false;
 // Words said while ⌃⌥ was held, maybe with an area marked by drawing on the screen at the same time.
+// A spoken workspace switch ("switch to research", "back to everyday") is done and confirmed here. → true when handled.
+function switchByVoice(text) {
+  try {
+    const id = workspaces.matchSwitch(text);
+    if (!id) return false;
+    const w = workspaces.switchTo(id);
+    speakLine(`Switched to ${w.name}.`);
+    return true;
+  } catch { return false; }
+}
 async function onSpoken(text, area) {
   if (!area?.file) return enqueue(text, { interrupt: true, image: takeSnap(), byVoice: true });
   try {
