@@ -1630,9 +1630,10 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
   const handoff = routeForTurn(turnWords || '(system)');
   if (retrying) retryInfo = null;
   const notReady = await readyAgent();
+  if (notReady && retrying?.historyId) finishTask(retrying.historyId, { status: 'failed', result: String(notReady) }).catch(() => {}); // a carried task never stays open
   // Told once its turn starts, however it goes: the corner and the live state still have the result, so no retries.
   desk.started(news);
-  if (notReady) { if (retrying?.historyId) finishTask(retrying.historyId, { status: 'failed', result: String(notReady) }).catch(() => {}); endLive('not ready'); return say(notReady, 'concerned'); }
+  if (notReady) { endLive('not ready'); return say(notReady, 'concerned'); }
   busy = true; quiet = false; autoTurn = null;
   saidPending = true; clearTimeout(saidCap); stir();
   holdWake(true);
