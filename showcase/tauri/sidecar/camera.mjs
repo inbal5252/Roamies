@@ -7,6 +7,17 @@ export const CAMERA_IDLE_MS = 5 * 60 * 1000;
 // How long `look` waits for the page to answer a frame request.
 export const CAMERA_FRAME_WAIT_MS = 4000;
 
+// The self-view in a corner of the screen while the camera is on (roamies/camera.js; local display only, never sent).
+// Settings: cameraPreview (on/off, default on), cameraPreviewCorner (default bottom-left, away from the camera button and
+// guide pill at bottom-right), cameraPreviewSize (width in px: small 150, medium 200, large 280).
+export const PREVIEW_CORNERS = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
+export const PREVIEW_SIZES = { small: 150, medium: 200, large: 280 };
+export function previewSettings(config = {}) {
+  const corner = PREVIEW_CORNERS.includes(config?.cameraPreviewCorner) ? config.cameraPreviewCorner : 'bottom-left';
+  const size = Object.hasOwn(PREVIEW_SIZES, config?.cameraPreviewSize) ? config.cameraPreviewSize : 'medium';
+  return { on: config?.cameraPreview !== false, corner, size, width: PREVIEW_SIZES[size] };
+}
+
 export function createCamera({ ui = () => {}, changed = () => {}, idleMs = CAMERA_IDLE_MS, waitMs = CAMERA_FRAME_WAIT_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let on = false, timer = null, frame = null, wanted = null;
   const arm = () => { clearTimer(timer); timer = setTimer(() => set(false, 'idle'), idleMs); timer?.unref?.(); };

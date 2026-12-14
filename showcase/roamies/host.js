@@ -74,6 +74,8 @@
       if (bar) grown(bar);
       const cam = Roamie.cameraRect?.();
       if (cam) grown(cam);
+      const pvx = Roamie.cameraPreviewRect?.();
+      if (pvx) grown(pvx);
       const gd = Roamie.guideRect?.();
       if (gd) grown(gd);
       for (const r of Roamie.homeRects?.() ?? []) grown(r);
@@ -596,6 +598,7 @@
     }
     if (m.kind === 'volume') { Roamie.voiceOut?.setVolume(m.v); if (Roamie.sfx) Roamie.sfx.volume = m.v; return; }
     if (m.kind === 'camera') { Roamie.camera?.set(m.on); return; }
+    if (m.kind === 'camera_preview') { Roamie.camera?.preview(m); return; }
     if (m.kind === 'coach') { Roamie.guide?.set(m); return; }
     if (m.kind === 'camera_frame_request') { const data = Roamie.camera?.frame(); if (data) send({ type: 'camera_frame', data }); return; }
     if (held) { held.q.push(m); return; }

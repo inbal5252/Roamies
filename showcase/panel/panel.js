@@ -417,6 +417,9 @@
   const cameraButton = () => el('button', { type: 'button', className: `cam${state.camera ? ' on' : ''}`, 'data-k': 'camera', 'aria-pressed': String(!!state.camera),
     title: state.camera ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see', on: { click: () => send({ type: 'camera_toggle', on: !state.camera }) } },
     icon('camera'), state.camera ? 'Camera on' : 'Camera', state.camera ? el('i', { className: 'cam-dot', 'aria-hidden': 'true' }) : null);
+  // The self-view toggle beside the camera button: show the camera's picture on screen while it's on.
+  const previewButton = () => { const on = state.cameraPreview?.on !== false; return el('button', { type: 'button', className: 'cam-pv-btn', 'data-k': 'campreview', 'aria-pressed': String(on),
+    title: on ? 'Self-view on: press to hide it' : 'Show a small self-view while the camera is on', on: { click: () => act('campreview') } }, icon('camera'), on ? 'Preview on' : 'Preview off'); };
   // Guide mode's light and Stop, shown only while it watches the screen.
   const guideButton = () => el('button', { type: 'button', className: 'cam on', 'data-k': 'coach-stop', title: 'Stop guide mode (I stop looking at your screen)',
     on: { click: () => send({ type: 'coach_stop' }) } }, state.coach.paused ? 'Guide paused (password)' : 'Guide on', ' · Stop', el('i', { className: 'cam-dot', 'aria-hidden': 'true' }));
@@ -438,6 +441,7 @@
           quick('list', 'Show list'),
           state.busy ? quick('stop', 'Stop', 'stop', false) : quick('plus', 'New chat', 'new', false, !state.canNew),
           cameraButton(),
+          previewButton(),
           state.coach ? guideButton() : null,
           mac ? null : quick('screen', `Show ${state.name}`, 'show'))),
       state.recentActivity === false ? null : recentList(),
@@ -963,7 +967,11 @@
             link(ui.key === tts ? 'Cancel' : shared ? 'Use another' : hasKey ? 'Change' : 'Add', () => toggleKey(tts), { k: `addkey:${tts}`, aria: hasKey ? `Change the ${T} key` : `Add a ${T} key` }),
             hasKey && !shared && ui.key !== tts ? armed('Remove', 'Confirm', `${tts}key-remove`, `${tts}key_remove`, `Remove the ${T} key`) : null)),
         local ? null : keyForm(tts, T, (key) => send({ type: `panel_${tts}key`, key }))),
-      group('On screen', 'How long my replies stay up.', null,
+      group('On screen', 'How long my replies stay up, and where the camera self-view sits.', null,
+        picks('Self-view corner', [['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right'], ['top-left', 'Top left'], ['top-right', 'Top right']].map(([v, n]) => [v, n, n]),
+          state.cameraPreview?.corner ?? 'bottom-left', (v) => act(`campreviewcorner:${v}`), 'campreviewcorner'),
+        picks('Self-view size', [['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']].map(([v, n]) => [v, n, n]),
+          state.cameraPreview?.size ?? 'medium', (v) => act(`campreviewsize:${v}`), 'campreviewsize'),
         toggle('Keep replies up', state.keepReplies ? 'Click a reply or press Esc to hide it.' : 'Replies fade after a short delay.', state.keepReplies, () => act('keepreplies'), 'keepreplies')),
     ];
   }
@@ -1650,6 +1658,9 @@
       if (toggleKey) { s.voice[toggleKey] = !s.voice[toggleKey]; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('replies:')) { s.replies = id.slice(8); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'lite') { s.lite = !s.lite; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id === 'campreview') { s.cameraPreview = { ...(s.cameraPreview ?? { corner: 'bottom-left', size: 'medium' }), on: s.cameraPreview?.on === false }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id.startsWith('campreviewcorner:')) { s.cameraPreview = { ...(s.cameraPreview ?? { on: true, size: 'medium' }), corner: id.slice(17) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
+      if (id.startsWith('campreviewsize:')) { s.cameraPreview = { ...(s.cameraPreview ?? { on: true, corner: 'bottom-left' }), size: id.slice(15) }; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id === 'keepreplies') { s.keepReplies = !s.keepReplies; setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('fishmodel:')) { s.fishModel = id.slice(10); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }
       if (id.startsWith('fishlong:')) { s.fishLongModel = id.slice(9) === 'off' ? null : id.slice(9); setTimeout(() => window.__panel({ kind: 'state', state: s }), 120); }

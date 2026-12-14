@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createCamera, CAMERA_IDLE_MS } from '../camera.mjs';
+import { createCamera, CAMERA_IDLE_MS, previewSettings, PREVIEW_CORNERS, PREVIEW_SIZES } from '../camera.mjs';
 import { createTools } from '../tools.mjs';
 
 assert.equal(CAMERA_IDLE_MS, 5 * 60 * 1000, 'five minutes by default');
@@ -98,5 +98,36 @@ const base = { allowActions: () => false, ui: noop, ask: async () => false, open
   assert.deepEqual(Array.from(window.Roamie.cameraFit(3840, 2160)), [1568, 882]);
   assert.deepEqual(Array.from(window.Roamie.cameraFit(1280, 720)), [1280, 720]);
   assert.deepEqual(Array.from(window.Roamie.cameraFit(1000, 2000)), [784, 1568]);
+}
+
+// The self-view settings: on by default, bottom-left (away from the camera button and guide pill), medium; junk falls back.
+{
+  assert.deepEqual(previewSettings({}), { on: true, corner: 'bottom-left', size: 'medium', width: 200 });
+  assert.deepEqual(previewSettings(), { on: true, corner: 'bottom-left', size: 'medium', width: 200 });
+  assert.equal(previewSettings({ cameraPreview: false }).on, false);
+  assert.equal(previewSettings({ cameraPreviewCorner: 'top-right', cameraPreviewSize: 'large' }).width, 280);
+  assert.equal(previewSettings({ cameraPreviewCorner: 'middle', cameraPreviewSize: 'huge' }).corner, 'bottom-left');
+  assert.equal(previewSettings({ cameraPreviewSize: 'constructor' }).size, 'medium');
+  assert.deepEqual(PREVIEW_CORNERS, ['bottom-left', 'bottom-right', 'top-left', 'top-right']);
+  assert.deepEqual(PREVIEW_SIZES, { small: 150, medium: 200, large: 280 });
+}
+// Wiring, string level: the page, the host, the sidecar and the panel agree; nothing sends the preview anywhere.
+{
+  const fs = await import('node:fs');
+  const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
+  const cam = read('../../../roamies/camera.js'), host = read('../../../roamies/host.js'), side = read('../sidekick.mjs'), panel = read('../../../panel/panel.js');
+  assert.match(cam, /pvVideo\.srcObject = stream/, 'the self-view shows the same stream');
+  assert.equal((cam.match(/getUserMedia/g) ?? []).length, 1, 'one getUserMedia: no second capture');
+  assert.match(cam, /transform: scaleX\(-1\)/, 'mirrored like a selfie');
+  assert.match(cam, /pvVideo\.muted = true/);
+  assert.match(cam, /\.cam-pv \{[^}]*pointer-events: none/, 'click-through');
+  assert.match(cam, /\.pv-x \{[^}]*pointer-events: auto/, 'only the close button takes clicks');
+  assert.match(cam, /R\.cameraHit = over/); assert.match(cam, /inRect\(pvRect\(\), x, y\)/, 'close button is a hit rect');
+  assert.match(cam, /const show = on && !!stream && pvCfg\.on && !pvHidden/, 'only while the camera is on and holds a stream');
+  assert.match(cam, /stream\?\.getTracks\(\)\.forEach\(\(t\) => t\.stop\(\)\);[\s\S]*paintPreview\(\);\s*\};/, 'stop releases tracks then hides');
+  assert.doesNotMatch(cam.slice(cam.indexOf('const paintPreview'), cam.indexOf('const stop')), /send\(|invoke|fetch|toDataURL/, 'the preview code sends nothing');
+  assert.match(host, /m\.kind === 'camera_preview'[^\n]*camera\?\.preview/); assert.match(host, /cameraPreviewRect/, 'Linux hit rects include the close button');
+  assert.match(side, /kind: 'camera_preview', \.\.\.previewSettings\(config\)/); assert.match(side, /id === 'campreview'/);
+  assert.match(panel, /act\('campreview'\)/); assert.match(panel, /campreviewcorner/);
 }
 console.log('camera: passed');
