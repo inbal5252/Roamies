@@ -1070,7 +1070,7 @@ async function agentModel(override) {
   const h = hybridActive() ? pickHeavy(['agents'], config.heavy, runnableSpec) : null;
   const gp = given ? parseSpec(given.spec) : null;
   // Their own words win: a model they named this turn beats the one picked for the specialist.
-  const want = named ? pickOf(named.provider, named.model, null) : turnNamed ?? (gp ? pickOf(gp.provider, gp.model, given.slot) : null) ?? (h ? pickOf(h.provider, h.model, 'agents') : null);
+  const want = named ? pickOf(named.provider, named.model, null) : (given?.noTurn ? null : turnNamed) ?? (gp ? pickOf(gp.provider, gp.model, given.slot) : null) ?? (h ? pickOf(h.provider, h.model, 'agents') : null);
   // The first model in line that can actually start: one whose route fails (Claude Code missing, say) is skipped, so a
   // background agent still starts on the next model instead of failing the launch.
   const order = [want, ...chainOrder()];

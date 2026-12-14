@@ -584,4 +584,114 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   fs.rmSync(home, { recursive: true, force: true });
 }
 
+// Mission hooks: onEnd listeners, mission agents (no user words, no news, own approvals).
+{
+  const home = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-agentmission-')));
+  process.on('exit', () => fs.rmSync(home, { recursive: true, force: true }));
+  const children = [], models = [], asked = [];
+  const fork = () => { const c = new EventEmitter(); Object.assign(c, { sent: [], connected: true, send(m) { c.sent.push(m); }, kill(sig) { if (sig === 'SIGTERM') setImmediate(() => c.emit('close', null, sig)); } }); children.push(c); return c; };
+  const said = 'SENTINEL user words';
+  let missionAsk = async () => true, skip = false, withMissionAsk = true;
+  const scout = { id: 'scout', label: 'Scout', type: 'researcher', role: 'You scout.', spec: 'anthropic:m1', slot: 'agents' };
+  const config = {
+    model: async (o) => { models.push(o); return { provider: 'anthropic', model: 'm1', route: 'api' }; }, creds: async () => ({}), allowActions: () => true, userWords: () => said,
+    skipAllow: () => skip, image: () => null, open: async () => {}, reveal: async () => {},
+    subagent: (n) => (n === 'scout' ? scout : null),
+    get missionAsk() { return withMissionAsk ? (a, q, signal) => { asked.push({ id: a.id, q, signal }); return missionAsk(a, q, signal); } : undefined; },
+  };
+  const openRule = (p, h, o) => checkOpen(String(p).replace(home, '/Users/ken'), '/Users/ken', o);
+  const mgr = createAgents({ fork, ui: () => {}, config, root: path.join(home, 'Roamies'), userName: 'Ken', runner: '/x/agentrun.mjs', safety: { checkRead, checkWrite, checkOpen: openRule, checkLink }, home, now: () => 1 });
+  const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+  const endIt = async (c, ok = true) => { if (ok) c.emit('message', { t: 'finish', result: { outcome: 'ok', files: [], report: null } }); c.emit('message', { t: 'end', ok }); c.emit('close', 0, null); await wait(); };
+
+  // onEnd: once per ended agent, with its state and result; unsubscribe works; a throwing listener breaks nothing
+  const seen = []; let boom = 0;
+  const off = mgr.onEnd((a) => seen.push([a.id, a.state, a.result?.outcome ?? null]));
+  mgr.onEnd(() => { boom++; throw new Error('listener bug'); });
+  const n1 = await mgr.start({ type: 'maker', title: 'Plain', brief: 'Make a thing.' });
+  assert.match(children[0].sent[0].content, /SENTINEL user words/, 'a normal agent still gets the words');
+  assert.equal(models[0], undefined, 'a normal agent: model request unchanged');
+  await endIt(children[0]);
+  assert.deepEqual(seen, [[n1.id, 'done', 'ok']]);
+  assert.equal(boom, 1);
+  assert.equal(mgr.get(n1.id).state, 'done', 'finish() completed despite the throwing listener');
+  assert.equal(mgr.get(n1.id).told, false, 'a normal finished agent is news');
+  off();
+  const n2 = await mgr.start({ type: 'maker', title: 'Plain two', brief: 'Make another.' });
+  await endIt(children[1], false);
+  assert.equal(seen.length, 1, 'unsubscribed');
+  assert.equal(mgr.get(n2.id).state, 'failed');
+  assert.equal(mgr.get(n2.id).told, false);
+
+  // A mission agent: no user words, noTurn, never announced
+  const mission = { id: 'm-1', taskId: 't-x', stepId: 's1' };
+  const m1 = await mgr.start({ type: 'maker', title: 'Step', brief: 'Do the step.', mission });
+  assert.equal(children[2].sent[0].content, 'Brief from Ken:\nDo the step.', 'no user words');
+  assert.equal(mgr.get(m1.id).request, undefined);
+  assert.deepEqual(mgr.get(m1.id).mission, mission);
+  assert.deepEqual(models[2], { noTurn: true });
+  const m2 = await mgr.start({ subagent: 'scout', brief: 'Scout it.', mission });
+  assert.deepEqual(models[3], { spec: 'anthropic:m1', slot: 'agents', noTurn: true });
+  assert.doesNotMatch(children[3].sent[0].content, /SENTINEL/);
+  const p1 = await mgr.start({ subagent: 'scout', brief: 'Scout it for real.' });
+  assert.deepEqual(models[4], { spec: 'anthropic:m1', slot: 'agents' }, 'no mission: no noTurn');
+  assert.match(children[4].sent[0].content, /SENTINEL/);
+  await endIt(children[4]);
+
+  // Its yes/no goes to config.missionAsk, and the boolean answers the agent; skipAllow does not auto-yes it; no news
+  let release; missionAsk = () => new Promise((r) => { release = r; });
+  skip = true;
+  children[2].emit('message', { t: 'ask', id: 11, question: 'Send an email?', always: true });
+  await wait(20);
+  assert.equal(asked.length, 1);
+  assert.deepEqual(asked[0].q, { question: 'Send an email?', always: true });
+  assert.equal(asked[0].id, m1.id);
+  assert.equal(mgr.get(m1.id).state, 'waiting');
+  assert.equal(mgr.get(m1.id).told, true, 'an ask from a mission is not news');
+  assert.deepEqual(mgr.news().filter((n) => n.id === m1.id), []);
+  assert.ok(!children[2].sent.some((m) => m.t === 'reply'), 'not auto-answered by skipAllow');
+  release(false); await wait(20);
+  assert.deepEqual(children[2].sent.at(-1), { t: 'reply', id: 11, value: false });
+  assert.equal(mgr.get(m1.id).state, 'working');
+  missionAsk = async () => true;
+  children[2].emit('message', { t: 'ask', id: 12, question: 'Run `ls`?' });
+  await wait(20);
+  assert.deepEqual(children[2].sent.at(-1), { t: 'reply', id: 12, value: true });
+
+  // ask_cancel aborts the signal and no late answer is sent
+  missionAsk = () => new Promise(() => {});
+  children[2].emit('message', { t: 'ask', id: 13, question: 'Pay?', always: true });
+  await wait(20);
+  const sig = asked.at(-1).signal;
+  assert.equal(sig.aborted, false);
+  children[2].emit('message', { t: 'ask_cancel', id: 13 });
+  assert.equal(sig.aborted, true);
+  assert.equal(mgr.get(m1.id).state, 'working');
+
+  // Ending the agent aborts a pending ask
+  children[3].emit('message', { t: 'ask', id: 21, question: 'Pay?', always: true });
+  await wait(20);
+  const sig2 = asked.at(-1).signal;
+  await endIt(children[3], false);
+  assert.equal(sig2.aborted, true);
+
+  // Mission agents end as failed or done but are never news
+  assert.equal(mgr.get(m2.id).told, true);
+  await endIt(children[2]);
+  assert.equal(mgr.get(m1.id).state, 'done');
+  assert.equal(mgr.get(m1.id).told, true, 'mission agent finished: never announced');
+  assert.deepEqual(mgr.news().filter((n) => n.id === m1.id || n.id === m2.id), []);
+
+  // Without config.missionAsk: the existing branches (skipAllow auto-yes, else a normal ask)
+  withMissionAsk = false;
+  const m3 = await mgr.start({ type: 'maker', title: 'Step', brief: 'Again.', mission });
+  children[5].emit('message', { t: 'ask', id: 31, question: 'Run `ls`?' });
+  assert.deepEqual(children[5].sent.at(-1), { t: 'reply', id: 31, value: true }, 'skipAllow answers as before');
+  skip = false;
+  children[5].emit('message', { t: 'ask', id: 32, question: 'Run `rm`?' });
+  assert.equal(mgr.get(m3.id).state, 'waiting');
+  assert.equal(mgr.get(m3.id).told, false, 'old behaviour falls through');
+  mgr.stopAll();
+}
+
 console.log('agents tests: passed');

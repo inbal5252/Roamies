@@ -290,10 +290,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     }
   })().catch((e) => log('agents_load', { error: String(e.message) }));
 
+  const endListeners = new Set();
   const newId = () => { for (;;) { const id = `a${Math.random().toString(36).slice(2, 5)}`; if (!agents.has(id)) return id; } };
   const actionsOff = 'File edits and commands are switched off, and agents need them. Tell the user to turn on "Allow File Edits & Commands" if they want one.';
 
-  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false } = {}) {
+  async function start({ type, title, brief, inputs = [], deliver_to: deliverTo, continue: cont, returns, model: modelName, subagent, scheduled = false, mission = null } = {}) {
     await loaded;
     // A specialist from the crew: its type, its role in front of the brief, and the model picked for it.
     const inherited = !subagent && cont ? agents.get(String(cont))?.sub : null; // a continued run stays with its specialist (if still on the crew)
@@ -305,9 +306,11 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (!AGENT_TYPES.includes(type)) throw new Error(`type must be one of ${AGENT_TYPES.join(', ')}.`);
     if (returns != null && !RETURNS.includes(returns)) throw new Error(`returns must be one of ${RETURNS.join(', ')}.`);
     if (!String(brief ?? '').trim()) throw new Error('The brief is empty: say everything the agent needs, it sees none of this conversation.');
-    const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot } : modelName ? String(modelName) : undefined); // a model they named for it, else the usual
+    // A mission agent never follows a model named in this chat turn (noTurn).
+    const md = await config.model(sub ? { spec: sub.spec, slot: sub.slot, ...(mission ? { noTurn: true } : {}) } : modelName ? String(modelName) : mission ? { noTurn: true } : undefined); // a model they named for it, else the usual
     // What they said this turn, verbatim (sidekick.mjs); a scheduled run belongs to no turn.
-    const words = scheduled ? '' : String(config.userWords?.() ?? '').trim();
+    // A mission agent belongs to no turn either: it must never see what the user said.
+    const words = scheduled || mission ? '' : String(config.userWords?.() ?? '').trim();
     const cap = md.provider === 'local' ? LIMITS.local : LIMITS.running, busy = running().length;
     if (busy >= cap) throw new Error(`${busy} agent${busy === 1 ? ' is' : 's are'} already working, and ${cap} at once is the most${md.provider === 'local' ? ' on a local model' : ''}. Tell ${userName}: they can stop one (or wait for one to finish) and ask again.`);
     let to = null;
@@ -328,9 +331,10 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     } else {
       await fs.promises.mkdir(dirOf, { recursive: true });
       const folder = folderName(title, new Date(now()), await fs.promises.readdir(dirOf).catch(() => []));
-      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}) };
+      a = { id: newId(), type, title: one(title, 60) || 'Agent', brief: String(brief), folder, dir: path.join(dirOf, folder), runs: 1, deliverTo: to, delivered: [], returns: returns ?? DEFAULT_RETURNS[type], ...(sub ? { sub: sub.id, subLabel: sub.label } : {}), ...(words ? { request: words } : {}), ...(mission ? { mission } : {}) };
       for (const sub of ['files', 'work', 'inputs']) await fs.promises.mkdir(path.join(a.dir, sub), { recursive: true });
     }
+    if (cont) { if (mission) a.mission = mission; else delete a.mission; }
     a.returns = returnsOf(a);
     Object.assign(a, { state: 'working', told: true, started: now(), workMs: 0, workFrom: now(), turns: 0, tokens: { in: 0, out: 0 }, ask: null, model: { provider: md.provider, model: md.model, route: md.route } });
     // A model that can't see images (a text-only subagent) gets the pictures as files only.
@@ -371,7 +375,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     tell('launch', a);
     log('agent_start', { id: a.id, type: a.type, provider: md.provider, model: md.model, route: md.route, run: a.runs });
     // Task History: only an agent that really launched, and never a scheduled run (it belongs to no turn, so it would land in the user's current task).
-    if (!scheduled) logCurrent('agent', { agent: sub?.id ?? type, title: String(title ?? '') });
+    if (!scheduled && !mission) logCurrent('agent', { agent: sub?.id ?? type, title: String(title ?? '') });
     return a;
   }
 
@@ -396,7 +400,15 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       p.event = now(); a.turns++; a.tokens.in += m.usage?.in ?? 0; a.tokens.out += m.usage?.out ?? 0;
       if (a.turns > LIMITS.turns) stop(a.id, { state: 'failed', reason: `Used all its ${LIMITS.turns} turns` });
     } else if (m.t === 'plan') { p.event = now(); a.step = one(m.text, 60); update(a); }
-    else if (m.t === 'ask' && config.skipAllow?.() && !m.always) {
+    else if (m.t === 'ask' && a.mission && config.missionAsk) {
+      // A mission's ask goes to the mission's own approvals (never auto-yes here, never the news desk).
+      if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
+      a.state = 'waiting'; a.told = true; a.ask = { id: m.id, question: one(m.question, 300) };
+      const ctl = new AbortController(); p.askAbort = ctl;
+      saveState(a); tell('update', a);
+      Promise.resolve().then(() => config.missionAsk(a, { question: String(m.question ?? ''), always: !!m.always }, ctl.signal)).then((v) => !!v, () => false)
+        .then((v) => { if (!ctl.signal.aborted && a.ask?.id === m.id) answer(a.id, v); }).catch(() => {});
+    } else if (m.t === 'ask' && config.skipAllow?.() && !m.always) {
       // "Skip Allow prompts": the agent's yes/no is answered yes here, and nothing else changes (BLOCK verdicts never ask,
       // and a connection's tool that deletes, sends or pays (always) still asks).
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
@@ -427,6 +439,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     throw new Error(`Unknown connection request: ${op}`);
   }
   function resume(a) {
+    procs.get(a.id)?.askAbort?.abort();
     a.ask = null; a.told = true;
     if (a.state === 'waiting') { a.state = 'working'; a.workFrom = now(); const p = procs.get(a.id); if (p) p.event = now(); }
     tell('update', a); saveState(a);
@@ -436,15 +449,17 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     if (procs.get(a.id) !== p) return;
     procs.delete(a.id);
     clearTimeout(p.kill);
+    p.askAbort?.abort();
     if (a.state === 'working' && a.workFrom) a.workMs += now() - a.workFrom;
     a.workFrom = null; a.ask = null; a.ended = now(); a.tool = null;
     if (p.stopping) { a.state = p.stopping.state; a.reason = p.stopping.reason; if (a.state !== 'done') a.result = null; }
     else if (p.end?.ok && a.result) a.state = 'done';
     else { a.state = 'failed'; a.result = null; a.reason = p.end?.error ? one(p.end.error, 120) : `It crashed (${code ?? signal})`; }
     // Done and failed are news for the chat; stopping one (them, or closing Roamies) isn't.
-    a.told = a.state === 'stopped';
+    a.told = a.state === 'stopped' || !!a.mission; // a mission's agents report to the mission, not the news desk
     if (a.state === 'done' && a.deliverTo) await deliver(a);
     await record(a);
+    for (const fn of [...endListeners]) { try { Promise.resolve(fn(a)).catch(() => {}); } catch { /* a listener never breaks finish */ } }
     tell(a.state === 'done' ? 'done' : a.state === 'failed' ? 'fail' : 'gone', a);
     log('agent_end', { id: a.id, state: a.state, reason: a.reason ?? null, turns: a.turns, in: a.tokens.in, out: a.tokens.out, ms: a.workMs });
   }
@@ -587,6 +602,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
   ];
 
   return {
+    onEnd: (fn) => { endListeners.add(fn); return () => endListeners.delete(fn); },
     tools, loaded, check, stop, answer, openFile, openFolder, dismiss, steer, report,
     start, get: (id) => agents.get(String(id)), list: () => [...agents.values()],
     running: () => running().length,
