@@ -75,5 +75,18 @@ console.log('skipallow: ok');
   await assert.rejects(get('write_file').execute({ path: '/etc/hosts', content: 'x' }, undefined), /./, 'system path write blocked');
   assert.deepEqual(asked, [], 'BLOCK never asks');
   fs.rmSync(workdir, { recursive: true, force: true });
-  console.log('skipallow block tests: ok');
+  // 4. The ask carries the FULL command and safety's reason (the question text is clipped at 70 characters), for mission approvals.
+{
+  const workdir = fs.mkdtempSync(path.join(os.tmpdir(), 'skipallow-'));
+  const got = [];
+  const { tools } = createTools({ ...base, ask: async (o) => { got.push(o); return null; }, workdir, skipAllow: () => false });
+  const cmd = `echo ${'a'.repeat(80)} && rm -f x.txt`;
+  await assert.rejects(tools.find((t) => t.name === 'run_command').execute({ command: cmd }, undefined), /said no/);
+  assert.equal(got.length, 1);
+  assert.ok(got[0].placeholder.includes('…'), 'the shown question is clipped');
+  assert.equal(got[0].command, cmd, 'but the full command is in its own field');
+  fs.rmSync(workdir, { recursive: true, force: true });
+}
+
+console.log('skipallow block tests: ok');
 }

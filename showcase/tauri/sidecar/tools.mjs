@@ -435,9 +435,10 @@ export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onF
   }
   // A yes/no in an input bubble. Stop (or the turn ending) counts as no.
   // Only the yes/no is skipped (skipAllow: the user turned "Skip Allow prompts" on). BLOCK verdicts never reach here.
-  async function confirm(question, ctx) {
+  async function confirm(question, ctx, extra) {
     if (skipAllow()) return true;
-    const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"] }, ctx?.signal);
+    // `extra` ({ command, reason }) carries what the question text clips, for a mission's approvals; the chat's ask drops it.
+    const answer = await ask({ placeholder: question, choices: ['Allow', "Don't allow"], ...(extra ?? {}) }, ctx?.signal);
     return isYes(answer);
   }
 
@@ -1187,7 +1188,7 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
         // With the Linux helper there is a real tool for this: one that respects the window the user means.
         const v = classifyCommand(command, HOME, { exists: existsSync, cwd: workdir, own });
         if (v.level === BLOCK) throw new Error(`Blocked for safety: ${v.reason} Don't try to get around this; tell ${userName} what you wanted to do instead.`);
-        if (v.level === ASK && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx))) {
+        if (v.level === ASK && !(await confirm(`Run \`${command.length > 70 ? command.slice(0, 67) + '…' : command}\`?${v.reason ? ' ' + v.reason : ''}`, ctx, { command: command.slice(0, 4000), ...(v.reason ? { reason: String(v.reason).slice(0, 300) } : {}) }))) {
           throw new Error(`${userName} said no, so the command didn't run.`);
         }
         const [sh, shArgs, shOpts] = shellFor(command);

@@ -2003,6 +2003,7 @@ function ask(opts, signal) {
   return askQueued(opts, signal);
 }
 function showAsk(opts, signal) {
+  if (opts && ('command' in opts || 'reason' in opts)) { const { command: _c, reason: _r, ...plain } = opts; opts = plain; } // only a mission's approvals use these
   const id = `a${++askSeq}`;
   const to = onboarding ? ob : ui;
   // The setup guide has no buttons: its answer box takes a typed y.

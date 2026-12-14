@@ -92,7 +92,7 @@ async function run({ agent: a, model: md, content }) {
   allow = a.allow !== false;
   route = md.route === 'claude-code' ? 'claude-code' : 'api';
   let result = null;
-  const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
+  const ask = (opts, signal) => request({ t: 'ask', question: String(opts?.placeholder ?? '').slice(0, 300), ...(opts?.always ? { always: true } : {}), ...(typeof opts?.command === 'string' ? { command: opts.command.slice(0, 4000) } : {}), ...(typeof opts?.reason === 'string' ? { reason: opts.reason.slice(0, 300) } : {}) }, signal).then((yes) => (yes ? 'yes' : null));
   const { tools: all } = createTools({
     allowActions: () => allow, ui: () => {}, openUrl: () => {}, onCommitments: () => {}, showList: () => {}, fmtWhen: (ms) => new Date(ms).toLocaleString(),
     commitmentsText: () => '', userName: a.userName || 'The user', workdir: a.dir, own: a.dir, pointScale: () => pointScale(md.model ?? ''),

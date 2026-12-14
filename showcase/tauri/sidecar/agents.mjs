@@ -427,7 +427,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       a.state = 'waiting'; a.waitSince = now(); a.told = true; a.ask = { id: m.id, question: one(m.question, 300) };
       const ctl = new AbortController(); p.askAbort = ctl;
       saveState(a); tell('update', a);
-      Promise.resolve().then(() => config.missionAsk(a, { question: String(m.question ?? ''), always: !!m.always }, ctl.signal)).then((v) => !!v, () => false)
+      Promise.resolve().then(() => config.missionAsk(a, { question: String(m.question ?? ''), always: !!m.always, ...(typeof m.command === 'string' ? { command: m.command.slice(0, 4000) } : {}), ...(typeof m.reason === 'string' ? { reason: m.reason.slice(0, 300) } : {}) }, ctl.signal)).then((v) => !!v, () => false)
         .then((v) => { if (!ctl.signal.aborted && a.ask?.id === m.id) answer(a.id, v); }).catch(() => {});
     } else if (m.t === 'ask' && config.skipAllow?.() && !m.always) {
       // "Skip Allow prompts": the agent's yes/no is answered yes here, and nothing else changes (BLOCK verdicts never ask,

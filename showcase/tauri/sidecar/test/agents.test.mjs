@@ -654,6 +654,10 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.deepEqual(children[2].sent.at(-1), { t: 'reply', id: 11, value: false });
   assert.equal(mgr.get(m1.id).state, 'working');
   missionAsk = async () => true;
+  // the full command and safety's reason travel with the ask (the question text clips the command)
+  children[2].emit('message', { t: 'ask', id: 13, question: 'Run `echo aaaa…`? It deletes files.', command: 'echo aaaa && rm -rf ~/old', reason: 'It deletes files.' });
+  await wait(20);
+  assert.deepEqual(asked.at(-1).q, { question: 'Run `echo aaaa…`? It deletes files.', always: false, command: 'echo aaaa && rm -rf ~/old', reason: 'It deletes files.' });
   children[2].emit('message', { t: 'ask', id: 12, question: 'Run `ls`?' });
   await wait(20);
   assert.deepEqual(children[2].sent.at(-1), { t: 'reply', id: 12, value: true });
