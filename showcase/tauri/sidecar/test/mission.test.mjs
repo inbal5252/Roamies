@@ -32,7 +32,7 @@ function rig(opts = {}) {
     orchestrator: r.orchestrator, approvals: r.approvals,
     startTask: (a) => { if (opts.startTaskThrows) throw new Error('disk full'); r.tasks.push(a); return `t-${r.tasks.length}`; },
     logEvent: async (id, e) => { r.events.push([id, e]); },
-    finishTask: async (id, f) => { r.finished.push([id, f]); },
+    finishTask: async (id, f) => { if (opts.finishGate) await opts.finishGate; r.finished.push([id, f]); },
     store: { read: () => r.day, write: (o) => { r.day = o; r.dayWrites.push(o); } },
     saveMission: async (s) => { r.saved.push(s); }, loadMissions: async () => opts.leftovers ?? [],
     liveTokens: () => r.live, deliver: (s) => r.delivered.push(s), now: () => r.clock,
@@ -388,6 +388,53 @@ for (const t of ["don't stop the mission yet", 'do not stop the mission', 'shoul
   assert.match(deliveryText({ ...base, status: 'partial', outcome: { status: 'partial', summary: 's', files: [], unchecked: ['/tmp/a/work/x.txt'] } }), /Unchecked leftovers \(not verified\): \/tmp\/a\/work/);
   assert.match(deliveryText({ ...base, status: 'weird' }), /did not work out/);
   assert.doesNotThrow(() => deliveryText(null));
+}
+
+// ---- review finding 6: a late stop or a late event from an OLD run never touches the NEXT mission
+{ // stop while the mission is finalizing is refused; its force timer cannot hit a mission started right after
+  let release; const finishGate = new Promise((res) => { release = res; });
+  const r = rig({ finishGate });
+  const m1 = r.m.start(OBJ);
+  r.runs[0].finish(outcome('done'));
+  await tick(); await tick();
+  assert.equal(r.m.current()?.id, m1.id, 'still finalizing (finishTask is slow)');
+  assert.equal(r.m.stop('voice'), false, 'a stop during finalize does nothing');
+  assert.equal(r.delays.length, 0, 'and sets no force timer');
+  release(); await until(() => r.delivered.length === 1, 'delivered');
+  assert.equal(r.delivered[0].status, 'done', 'not turned into a stop');
+  const m2 = r.m.start(OBJ);
+  for (const d of r.delays) d.fn(); // any stray force timer firing now
+  await tick();
+  assert.equal(r.m.current()?.id, m2.id); assert.equal(r.m.current().status, 'planning'); assert.equal(r.runs[1].signal.aborted, false, 'mission 2 is untouched');
+  assert.equal(r.delivered.length, 1);
+}
+{ // a force timer left over from mission 1 (stopped, then finished) fires during mission 2: nothing happens to mission 2
+  const r = rig();
+  r.m.start(OBJ);
+  assert.equal(r.m.stop('you'), true);           // abort -> the fake run finishes 'stopped'
+  await until(() => r.delivered.length === 1, 'm1 delivered');
+  const m2 = r.m.start(OBJ);
+  r.delays[0].fn();                               // the old 10 s timer fires anyway
+  await tick(); await tick();
+  assert.equal(r.m.current()?.id, m2.id, 'mission 2 still running'); assert.equal(r.delivered.length, 1);
+  assert.equal(r.runs[1].signal.aborted, false);
+}
+{ // after a forced stop the old run keeps emitting: none of it reaches mission 2's state, news or Task History
+  const r = rig({ hang: true });
+  const m1 = r.m.start(OBJ);
+  r.m.stop('you'); r.delays[0].fn();
+  await until(() => r.delivered.length === 1, 'forced stop delivered');
+  assert.equal(r.delivered[0].status, 'stopped');
+  const m2 = r.m.start(OBJ);
+  const eventsBefore = r.events.length;
+  r.runs[0].onProgress(planned(5)); r.runs[0].onProgress({ type: 'step_failed', id: 's1', title: 'Old', userLine: 'x' });
+  await tick();
+  assert.deepEqual(r.m.current().steps, { total: 0, done: 0 }, 'the old run did not write into mission 2');
+  assert.equal(r.m.current().id, m2.id);
+  assert.deepEqual(r.m.news(), [], 'no milestones from the old run');
+  assert.equal(r.events.length, eventsBefore, 'nothing logged to mission 2\'s task');
+  r.runs[1].onProgress(planned(2)); await tick();
+  assert.equal(r.m.current().steps.total, 2, 'mission 2\'s own events still work');
 }
 
 console.log('mission tests: passed');

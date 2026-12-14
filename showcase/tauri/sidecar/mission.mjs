@@ -141,20 +141,22 @@ export function createMissions({
       default: break;
     }
   }
-  const onProgress = (ev) => {
-    if (!cur) return;
+  // One progress callback PER mission: a late event from an old run (after a forced stop) must not write into whatever mission is current now.
+  const progressFor = (c) => (ev) => {
+    if (!cur || c !== cur || c.finalized) return;
     try { translate(ev); } catch (e) { warn('milestone failed', e); }
     guard('logging a step failed', () => logEvent(cur.state.taskId, { type: 'step', data: ev }));
   };
 
   // ---- stopping and the timer
   function requestStop(reason) {
-    if (!cur) return false;
-    if (cur.stopReason == null) {
-      cur.stopReason = reason;
-      cur.ctl.abort();
-      // run() should return soon after the abort. If it does not, the mission is marked stopped anyway.
-      cur.forceTimer = delay(() => cur?.force?.(), FORCE_MS);
+    const c = cur;
+    if (!c || c.finalized) return false; // already finishing: nothing to stop
+    if (c.stopReason == null) {
+      c.stopReason = reason;
+      c.ctl.abort();
+      // run() should return soon after the abort. If it does not, the mission is marked stopped anyway (only THIS mission).
+      c.forceTimer = delay(() => { if (c === cur && !c.finalized) c.force?.(); }, FORCE_MS);
     }
     return true;
   }
@@ -236,7 +238,7 @@ export function createMissions({
     const forced = new Promise((resolve) => { c.force = () => resolve({ forced: true }); });
     (async () => {
       const ran = (async () => {
-        try { return { outcome: await orchestrator.run(text, { missionId: id, taskId, signal: ctl.signal, onProgress, budget: { plannerCalls: MISSION.plannerCalls } }) }; } catch (error) { return { error }; }
+        try { return { outcome: await orchestrator.run(text, { missionId: id, taskId, signal: ctl.signal, onProgress: progressFor(c), budget: { plannerCalls: MISSION.plannerCalls } }) }; } catch (error) { return { error }; }
       })();
       const result = await Promise.race([ran, forced]);
       await finalize(result);
