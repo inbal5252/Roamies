@@ -8,13 +8,25 @@
 //   (POST /auth_tokens, key in that header) and used as ?access_token on the Constrained endpoint instead.
 // - The WebSocket class and fetch are injected (tests use a mock; the default is Node's global WebSocket, which takes
 //   { headers } as its second argument).
-// Out of scope here: tool calls, microphone input and image/video frames (the Live API takes them; Roamies doesn't send them yet).
+// - Camera: while `frames.on()` is true and the socket is open, a JPEG frame goes in as realtimeInput.video at most every
+//   `frameMs` (LIVE_FRAME_MS, 1 s). Frames stop with the camera and with the socket; the pump never opens a socket by itself.
+// - Long sessions: audio+video sessions are cut after a couple of minutes unless the setup asks for contextWindowCompression
+//   (sliding window) and sessionResumption. The server's latest resumption handle is kept (memory only); on goAway or a
+//   dropped socket the session reconnects with that handle, so the model keeps its context (and the stream carries on if
+//   it was running). If the handle is refused, the last exchanges are replayed as history instead (as before).
+// - Tools: setup.tools carries the function declarations; a toolCall is run through `runTool` (the same tool objects and
+//   safety layer as chat, see livetools.mjs) and answered with toolResponse. Images a tool returns go in as video frames first.
+// - Microphone: audioStart()/sendAudio()/audioEnd() stream 16 kHz PCM as realtimeInput.audio; the server's own activity
+//   detection decides when the owner has finished. turn(null, { audio: true }) then waits for the answer.
 
 export const LIVE_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
 // Ephemeral tokens work only on the Constrained endpoint.
 export const LIVE_TOKEN_ENDPOINT = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained';
 export const LIVE_TOKEN_URL = 'https://generativelanguage.googleapis.com/v1beta/auth_tokens';
 export const LIVE_RATE = 24000;
+export const LIVE_IN_RATE = 16000; // the microphone, 16-bit mono
+// How often a camera frame is sent while the camera is on (at most one a second; raise it to send fewer).
+export const LIVE_FRAME_MS = 1000;
 export const LIVE_DEFAULT_VOICE = 'Charon';
 export const LIVE_MODELS = [
   { id: 'gemini-3.8-live', name: 'Gemini 3.8 Live' },
@@ -22,13 +34,14 @@ export const LIVE_MODELS = [
 ];
 export const isLiveModel = (id) => LIVE_MODELS.some((m) => m.id === id);
 
-// What the model is told on top of the usual prompt: this path has no tools yet.
-export const LIVE_NOTE = "You are speaking out loud in a live voice session, so talk like a person: short spoken sentences, no markdown, no lists. You have no tools in this mode (you can't see the screen, open apps or search); if they need one of those, say so and suggest switching to another model.";
+// What the model is told on top of the usual prompt.
+export const LIVE_NOTE = "You are speaking out loud in a live voice session, so talk like a person: short spoken sentences, no markdown, no lists. You can call the tools you were given (reading files, looking at the screen, reminders, opening things, searching the web) and you only have those. While the owner has the camera on, you receive its pictures as a live video, about one a second: you can see through it, so use what you see. When no new pictures arrive the camera is off; the look tool says so and tells them to press the camera button. A tool that returns a picture (a screenshot, look) sends it as a video frame right after: look at your newest picture. If they need something you have no tool for (writing files, running commands, controlling other apps), say so and suggest another model.";
 
 const HISTORY_TURNS = 8;
 const IDLE_MS = 5 * 60_000;
 const CONNECT_MS = 12_000;
 const SILENCE_MS = 45_000; // nothing at all from the server during a turn
+const TOOL_WAIT_MS = 10 * 60_000; // a tool may wait on the owner's yes/no
 
 /** An error the user can be shown as it is (`live: true`); the key never appears in it. */
 function liveError(message, extra = {}) { return Object.assign(new Error(message), { live: true, ...extra }); }
@@ -69,10 +82,11 @@ export class GeminiLive {
    * textMode: how a turn's text goes in: 'clientContent' (turns + turnComplete, default) or 'realtimeInput'.
    */
   constructor({ getKey, model, voice = LIVE_DEFAULT_VOICE, system = '', WebSocketImpl = globalThis.WebSocket, fetchImpl = globalThis.fetch,
-    endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent',
+    endpoint = LIVE_ENDPOINT, tokenEndpoint = LIVE_TOKEN_ENDPOINT, tokenUrl = LIVE_TOKEN_URL, log = () => {}, textMode = 'clientContent', tools = [], frames = null, frameMs = LIVE_FRAME_MS, onInterrupt = () => {},
     modelPrefix = 'models/', connectMs = CONNECT_MS, silenceMs = SILENCE_MS, idleMs = IDLE_MS }) {
-    Object.assign(this, { getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs });
+    Object.assign(this, { tools, frames, frameMs, onInterrupt, getKey, model, voice, system, WebSocketImpl, fetchImpl, endpoint, tokenEndpoint, tokenUrl, log, textMode, modelPrefix, connectMs, silenceMs, idleMs });
     this.ws = null; this.inbox = null; this.auth = 'header'; this.key = null; this.history = []; this.idle = null; this.closed = false; this.goAway = false;
+    this.handle = null; this.turning = false; this.frameTimer = null; this.sending = false; this.lastFrame = null; this.active = 0; this.rotating = false;
   }
 
   get open() { return !!this.ws && this.ws.readyState === 1 && !this.goAway; }
@@ -106,7 +120,7 @@ export class GeminiLive {
       ws.addEventListener('close', (ev) => {
         clearTimeout(timer);
         if (!opened) return reject(Object.assign(new Error('handshake'), { handshake: true, code: ev?.code, reason: ev?.reason }));
-        if (this.ws === ws) { this.ws = null; }
+        if (this.ws === ws) { this.ws = null; this.stopFrames(); if (!this.turning) this.rotateSoon(); }
         chain = chain.then(() => inbox.push({ t: 'close', code: ev?.code, reason: ev?.reason })); // after the messages still being read
       });
     });
@@ -121,7 +135,11 @@ export class GeminiLive {
     let m;
     try { m = JSON.parse(text); } catch { return; }
     if (m.setupComplete) inbox.push({ t: 'setup' });
-    if (m.goAway) { this.goAway = true; this.log('live_goaway', { timeLeft: m.goAway.timeLeft }); }
+    if (m.goAway) { this.goAway = true; this.log('live_goaway', { timeLeft: m.goAway.timeLeft }); if (!this.turning) this.rotateSoon(); }
+    const ru = m.sessionResumptionUpdate;
+    if (ru?.newHandle && ru.resumable !== false) this.handle = ru.newHandle; // memory only, never logged
+    if (m.toolCall?.functionCalls?.length) inbox.push({ t: 'toolCall', calls: m.toolCall.functionCalls });
+    if (m.toolCallCancellation?.ids?.length) inbox.push({ t: 'toolCancel', ids: m.toolCallCancellation.ids });
     if (m.error) inbox.push({ t: 'error', message: m.error.message ?? 'error', status: m.error.status });
     const sc = m.serverContent;
     if (!sc) return;
@@ -132,8 +150,11 @@ export class GeminiLive {
         inbox.push({ t: 'audio', pcm: Buffer.from(d.data, 'base64'), rate });
       } else if (typeof p.text === 'string' && p.text && !p.thought) inbox.push({ t: 'modelText', text: p.text });
     }
+    if (sc.inputTranscription?.text) inbox.push({ t: 'heard', text: sc.inputTranscription.text });
     if (sc.outputTranscription?.text) inbox.push({ t: 'text', text: sc.outputTranscription.text });
-    if (sc.interrupted) inbox.push({ t: 'end', interrupted: true });
+    // Barge-in: the owner spoke over the model. Between turns (the audio is still playing on screen) nobody is reading
+    // the inbox, so it goes to onInterrupt, which stops playback.
+    if (sc.interrupted) { if (this.turning) inbox.push({ t: 'end', interrupted: true }); else this.onInterrupt(); }
     else if (sc.turnComplete) inbox.push({ t: 'end' });
   }
 
@@ -144,6 +165,12 @@ export class GeminiLive {
         generationConfig: { responseModalities: ['AUDIO'], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: this.voice } } } },
         ...(this.system ? { systemInstruction: { parts: [{ text: this.system }] } } : {}),
         outputAudioTranscription: {},
+        inputAudioTranscription: {},
+        // Without these an audio+video session ends after about two minutes. Sliding-window compression lifts the length
+        // limit; the resumption handle lets a new socket carry on the same conversation.
+        contextWindowCompression: { slidingWindow: {} },
+        sessionResumption: this.handle && !replay ? { handle: this.handle } : {},
+        ...(this.tools?.length ? { tools: this.tools } : {}),
         ...(replay ? { historyConfig: { initialHistoryInClientContent: true } } : {}),
       },
     };
@@ -169,22 +196,80 @@ export class GeminiLive {
         catch (e2) { this.auth = 'header'; throw e2.live ? e2 : liveError(this.refusal(e2), { kind: 'connect' }); }
       } else throw liveError(this.refusal(e), { kind: 'connect' });
     }
-    const replay = this.history.length > 0;
+    const resumed = !!this.handle, replay = !resumed && this.history.length > 0;
     this.send(this.setupMessage(replay));
     const first = await this.inbox.next(this.connectMs, signal);
     if (first.t === 'abort') throw Object.assign(new Error('stopped'), { aborted: true });
+    if (resumed && (first.t === 'close' || first.t === 'error')) { // the old handle is no good (expired): start over with a replay
+      this.log('live_resume_failed', { kind: first.t });
+      this.handle = null;
+      return this.connect(signal);
+    }
     if (first.t !== 'setup') throw liveError(first.t === 'close' ? closeMessage(first.code, first.reason).text : first.t === 'error' ? this.errorLine(first) : "Gemini Live didn't answer when starting.", { kind: first.t === 'close' ? closeMessage(first.code, first.reason).kind : 'setup' });
     if (replay) {
       const turns = this.history.flatMap((h) => [{ role: 'user', parts: [{ text: h.user }] }, ...(h.model ? [{ role: 'model', parts: [{ text: h.model }] }] : [])]);
       this.send({ clientContent: { turns, turnComplete: false } });
     }
-    this.log('live_open', { model: this.model, auth: this.auth, replay });
+    this.log('live_open', { model: this.model, auth: this.auth, replay, resumed });
+    this.syncFrames();
   }
 
   refusal(e) { return e.code || e.reason ? closeMessage(e.code, e.reason).text : "Couldn't reach Gemini Live. Check your internet and the API key."; }
   errorLine(m) { return /api key|permission|unauth/i.test(`${m.message} ${m.status}`) ? closeMessage(1008, 'api key').text : /quota|exhaust|rate/i.test(`${m.message} ${m.status}`) ? closeMessage(0, 'quota').text : 'Gemini Live reported an error.'; }
 
+  // ---- camera frames ----
+  async pushFrame() {
+    if (!this.frames?.on?.() || !this.open || this.sending) return;
+    this.sending = true;
+    try {
+      const f = await this.frames.frame();
+      if (f?.data && this.open && this.frames.on() && f.data !== this.lastFrame) { this.lastFrame = f.data; this.send({ realtimeInput: { video: { mimeType: f.mimeType || 'image/jpeg', data: f.data } } }); }
+    } catch { /* a frame is never worth failing for */ } finally { this.sending = false; }
+  }
+  /** Starts or stops the frame pump to match (socket open, camera on). Call when the camera changes. */
+  syncFrames() {
+    const want = this.open && !!this.frames?.on?.() && this.frameMs > 0;
+    if (!want) return this.stopFrames();
+    if (this.frameTimer) return;
+    this.frameTimer = setInterval(() => this.pushFrame(), this.frameMs);
+    sleepless(this.frameTimer);
+    this.pushFrame();
+  }
+  stopFrames() { clearInterval(this.frameTimer); this.frameTimer = null; this.lastFrame = null; }
+
+  // A goAway, or a socket that dropped while the conversation was in use (and a stream is running): open a fresh one with
+  // the resumption handle so the next frame or word finds it ready. Quietly gives up; the next turn reconnects anyway.
+  rotateSoon() {
+    const recent = Date.now() - this.active < this.idleMs;
+    if (this.rotating || this.closed || !recent || !(this.frames?.on?.() || this.micOn)) return;
+    this.rotating = true;
+    sleepless(setTimeout(async () => {
+      try { if (!this.turning && !this.closed) { await this.connect(); this.idle = sleepless(setTimeout(() => this.closeSocket(), Math.max(1000, this.idleMs - (Date.now() - this.active)))); } }
+      catch (e) { this.log('live_rotate_failed', { kind: e?.kind ?? null }); }
+      finally { this.rotating = false; }
+    }, 200));
+  }
+
+  // ---- microphone ----
+  /** Opens the socket if needed, ready for sendAudio. */
+  async audioStart(signal) { clearTimeout(this.idle); this.closed = false; this.micOn = true; this.active = Date.now(); if (!this.open) await this.connect(signal); }
+  /** One chunk of 16 kHz 16-bit mono PCM (a Buffer). False when the socket isn't open. */
+  sendAudio(pcm) {
+    if (!this.open || !pcm?.length) return false;
+    this.send({ realtimeInput: { audio: { data: Buffer.from(pcm).toString('base64'), mimeType: `audio/pcm;rate=${LIVE_IN_RATE}` } } });
+    return true;
+  }
+  /** The owner let go: flush the server's detector. */
+  audioEnd() {
+    this.micOn = false; this.active = Date.now();
+    if (this.open) this.send({ realtimeInput: { audioStreamEnd: true } });
+    if (!this.turning && this.ws) { clearTimeout(this.idle); this.idle = sleepless(setTimeout(() => this.closeSocket(), this.idleMs)); }
+  }
+  /** Drops what was streamed (cancelled take): a new socket resumes the conversation without that audio. */
+  discardAudio() { this.micOn = false; this.closeSocket(); }
+
   closeSocket() {
+    this.stopFrames();
     clearTimeout(this.idle);
     const ws = this.ws; this.ws = null; this.inbox = null;
     try { ws?.close(1000); } catch {}
@@ -192,22 +277,39 @@ export class GeminiLive {
 
   close() { this.closed = true; this.closeSocket(); }
 
+  // Answers the model's function calls: one toolResponse per toolCall message, after any pictures (as video frames).
+  sendToolResults(results) {
+    if (!this.open) return;
+    for (const r of results) for (const img of r.images ?? []) this.send({ realtimeInput: { video: { mimeType: img.mimeType, data: img.data } } });
+    this.send({ toolResponse: { functionResponses: results.map((r) => ({ id: r.id, name: r.name, response: r.isError ? { error: r.text } : { output: r.text } })) } });
+  }
+
   /**
-   * One text turn. Yields { type: 'audio', pcm: Buffer, rate } and { type: 'text', text } as they arrive, and returns after
-   * the model's turn is complete. Throws an Error with `live: true` and a message that can be shown as it is.
+   * One turn. With text: sent as the user's turn (`note` is added for the model only, not kept in the history). With
+   * `audio: true`: the owner's speech has been (or is being) streamed with sendAudio, nothing is sent here.
+   * Yields { type: 'audio', pcm, rate }, { type: 'text', text }, { type: 'tool_start' | 'tool_end', … } and
+   * { type: 'interrupted' }, and returns after the model's turn is complete. Calls `runTool({ id, name, args }, signal)` →
+   * { text, isError, images } for tool calls (without it, tools answer that none are available).
+   * Throws an Error with `live: true` and a message that can be shown as it is.
    */
-  async *turn(text, { signal } = {}) {
+  async *turn(text, { signal, runTool = null, audio = false, note = '' } = {}) {
     clearTimeout(this.idle);
     this.closed = false;
     for (let attempt = 0; ; attempt++) {
-      let got = false, transcript = '', modelText = '';
+      let got = false, transcript = '', modelText = '', heard = '';
+      const calls = new Map(); // id → { ctl, name, started, group }
+      this.turning = true;
       try {
         if (!this.open) await this.connect(signal);
         const inbox = this.inbox;
-        if (this.textMode === 'realtimeInput') this.send({ realtimeInput: { text } });
-        else this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text }] }], turnComplete: true } });
+        if (!audio) {
+          await this.pushFrame(); // the model sees the camera as it is now, before the question
+          const sent = note ? `${text}\n${note}` : text;
+          if (this.textMode === 'realtimeInput') this.send({ realtimeInput: { text: sent } });
+          else this.send({ clientContent: { turns: [{ role: 'user', parts: [{ text: sent }] }], turnComplete: true } });
+        }
         for (;;) {
-          const it = await inbox.next(this.silenceMs, signal);
+          const it = await inbox.next(calls.size ? TOOL_WAIT_MS : this.silenceMs, signal);
           if (it.t === 'abort') { this.closeSocket(); return; }
           if (it.t === 'silence') { this.closeSocket(); throw liveError('Gemini Live stopped answering. Try again.', { kind: 'silence', got }); }
           if (it.t === 'close') { throw Object.assign(liveError(closeMessage(it.code, it.reason).text, { kind: closeMessage(it.code, it.reason).kind, got }), { dropped: true }); }
@@ -215,21 +317,52 @@ export class GeminiLive {
           if (it.t === 'audio') { got = true; yield { type: 'audio', pcm: it.pcm, rate: it.rate }; }
           else if (it.t === 'text') { got = true; transcript += it.text; yield { type: 'text', text: it.text }; }
           else if (it.t === 'modelText') { modelText += it.text; } // only used when there's no transcript
-          else if (it.t === 'end') break;
+          else if (it.t === 'heard') { heard += it.text; }
+          else if (it.t === 'toolCall') {
+            got = true;
+            const group = { n: it.calls.length, done: [] };
+            for (const c of it.calls) {
+              const ctl = new AbortController();
+              signal?.addEventListener('abort', () => ctl.abort(), { once: true });
+              calls.set(c.id, { ctl, name: c.name, started: Date.now(), group });
+              yield { type: 'tool_start', id: c.id, name: c.name, args: c.args ?? {} };
+              const run = runTool ? runTool({ id: c.id, name: c.name, args: c.args ?? {} }, ctl.signal) : Promise.resolve({ text: 'No tools are available here.', isError: true, images: [] });
+              run.catch((e) => ({ text: String(e?.message ?? e), isError: true, images: [] })).then((r) => inbox.push({ t: 'toolDone', id: c.id, r }));
+            }
+          } else if (it.t === 'toolCancel') {
+            for (const id of it.ids) { const c = calls.get(id); if (!c) continue; c.ctl.abort(); calls.delete(id); c.group.n--; yield { type: 'tool_end', id, name: c.name, isError: true, result: 'Cancelled.', ms: Date.now() - c.started }; }
+          } else if (it.t === 'toolDone') {
+            const c = calls.get(it.id);
+            if (!c) continue; // cancelled meanwhile: the answer isn't sent
+            calls.delete(it.id);
+            yield { type: 'tool_end', id: it.id, name: c.name, isError: !!it.r.isError, result: it.r.text, ms: Date.now() - c.started };
+            c.group.done.push({ id: it.id, name: c.name, ...it.r });
+            if (c.group.done.length >= c.group.n) this.sendToolResults(c.group.done);
+          }
+          else if (it.t === 'end') {
+            if (it.interrupted) { for (const c of calls.values()) c.ctl.abort(); calls.clear(); yield { type: 'interrupted' }; break; }
+            if (calls.size) continue; // not over while a tool is still running
+            break;
+          }
         }
         if (!transcript && modelText) yield { type: 'text', text: modelText };
-        this.history.push({ user: text, model: transcript || modelText });
+        this.history.push({ user: (audio ? heard.trim() || '(spoken)' : text), model: transcript || modelText });
         this.history.splice(0, Math.max(0, this.history.length - HISTORY_TURNS));
+        this.active = Date.now();
         this.idle = sleepless(setTimeout(() => this.closeSocket(), this.idleMs));
         return;
       } catch (e) {
         if (e.aborted) return;
         // A stale socket (the server closed it while idle, or asked us to go) fails before anything of this turn arrived:
-        // reopen once and resend. Anything later is reported, so a half-spoken answer isn't repeated.
-        if (attempt === 0 && !got && !signal?.aborted && (e.dropped || (!e.live && !got))) { this.log('live_retry', { kind: e.kind ?? null }); this.closeSocket(); continue; }
+        // reopen once and resend. Anything later is reported, so a half-spoken answer isn't repeated. Streamed speech can't be resent.
+        if (attempt === 0 && !audio && !got && !signal?.aborted && (e.dropped || (!e.live && !got))) { this.log('live_retry', { kind: e.kind ?? null }); this.closeSocket(); continue; }
         this.closeSocket();
         const msg = e.live ? e.message : "Couldn't reach Gemini Live. Check your internet and try again.";
         throw liveError(this.scrub(msg), { kind: e.kind ?? 'error', got });
+      } finally {
+        this.turning = false;
+        for (const c of calls.values()) c.ctl.abort();
+        if (this.goAway && this.ws) this.rotateSoon();
       }
     }
   }
@@ -240,11 +373,15 @@ export class GeminiLive {
 export function createLiveChat(opts) {
   let s = null;
   return {
-    session({ model, voice, system }) {
-      if (s && (s.model !== model || s.voice !== voice)) { const history = s.history; s.close(); s = new GeminiLive({ ...opts, model, voice, system }); s.history = history; }
-      if (!s) s = new GeminiLive({ ...opts, model, voice, system });
+    session({ model, voice, system, tools }) {
+      if (s && (s.model !== model || s.voice !== voice)) { const history = s.history; s.close(); s = new GeminiLive({ ...opts, model, voice, system, tools }); s.history = history; }
+      if (!s) s = new GeminiLive({ ...opts, model, voice, system, tools });
+      s.system = system; s.tools = tools ?? s.tools; // read when the socket next opens
       return s;
     },
+    /** The camera went on or off: start or stop the frame feed. */
+    sync() { s?.syncFrames(); },
+    get current() { return s; },
     close() { s?.close(); s = null; },
   };
 }
@@ -267,12 +404,15 @@ export function livePlayback({ emit, stop, id }) {
   };
 }
 
-/** A Live turn as agent events (text_delta…turn_end, error), so the request loop is the same as for any model. Audio goes
- * to `player` as it arrives. */
-export async function* liveEvents(session, text, { player, signal } = {}) {
+/** A Live turn as agent events (text_delta, tool_call_start/end, turn_end, error), so the request loop is the same as for any
+ * model. Audio goes to `player` as it arrives; an interruption (the owner talked over it) stops it. `runTool` runs the tools. */
+export async function* liveEvents(session, text, { player, signal, runTool, audio = false, note = '' } = {}) {
   try {
-    for await (const ev of session.turn(text, { signal })) {
+    for await (const ev of session.turn(text, { signal, runTool, audio, note })) {
       if (ev.type === 'audio') player?.pcm(ev.pcm, ev.rate);
+      else if (ev.type === 'interrupted') player?.abort();
+      else if (ev.type === 'tool_start') yield { type: 'tool_call_start', toolCallId: ev.id, name: ev.name, args: ev.args };
+      else if (ev.type === 'tool_end') yield { type: 'tool_call_end', toolCallId: ev.id, result: ev.result, isError: ev.isError, durationMs: ev.ms };
       else yield { type: 'text_delta', text: ev.text };
     }
   } catch (error) {

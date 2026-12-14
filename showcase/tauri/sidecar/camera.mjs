@@ -21,6 +21,17 @@ export function createCamera({ ui = () => {}, changed = () => {}, idleMs = CAMER
     changed(on, why);
     return on;
   };
+  const asImage = (data) => (data ? { type: 'image', mediaType: 'image/jpeg', data } : null);
+  const fetchFrame = async () => {
+    if (wanted) return wanted.promise; // one request at a time; everyone gets its answer
+    let done;
+    const promise = new Promise((r) => { done = r; });
+    const t = setTimer(() => { if (wanted?.promise === promise) { wanted = null; done(frame); } }, waitMs);
+    t?.unref?.();
+    wanted = { promise, done: (d) => { clearTimer(t); done(d); } };
+    ui({ kind: 'camera_frame_request' });
+    return promise;
+  };
   return {
     get on() { return on; },
     set, toggle: () => set(!on),
@@ -34,15 +45,12 @@ export function createCamera({ ui = () => {}, changed = () => {}, idleMs = CAMER
     async look() {
       if (!on) return null;
       arm(); // using it counts as activity
-      if (wanted) return wanted.promise;
-      let done;
-      const promise = new Promise((r) => { done = r; });
-      const t = setTimer(() => { if (wanted?.promise === promise) { wanted = null; done(frame); } }, waitMs);
-      t?.unref?.();
-      wanted = { promise, done: (d) => { clearTimer(t); done(d); } };
-      ui({ kind: 'camera_frame_request' });
-      const data = await promise;
-      return data ? { type: 'image', mediaType: 'image/jpeg', data } : null;
+      return asImage(await fetchFrame());
+    },
+    // The same, without counting as activity: for the Live frame feed, so streaming alone never keeps the camera on.
+    async sample() {
+      if (!on) return null;
+      return asImage(await fetchFrame());
     },
   };
 }

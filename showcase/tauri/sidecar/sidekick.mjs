@@ -9,6 +9,8 @@ import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
 import { createCamera } from './camera.mjs';
 import { LIVE_DEFAULT_VOICE, LIVE_NOTE, createLiveChat, isLiveModel, liveEvents, livePlayback } from './geminilive.mjs';
+import { liveDeclarations, runLiveTool } from './livetools.mjs';
+import { AUDIO_TURN_TEXT, createLiveMic } from './livemic.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
 import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
@@ -235,7 +237,7 @@ let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel,
 let routed = null, defaultPick = null;
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
-const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true });
+const saveConfig = () => { writeJson(CONFIG_PATH, savedConfig(), { backup: true }); try { syncLiveMic(); } catch { /* before the voice helper is set up */ } };
 if (migratedSafety) saveConfig(); // keep the marker, so a later "off" is never switched back on
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
@@ -270,7 +272,13 @@ let voiceProblemAt = 0;
 // and model's are only made once.
 const BEAT_DIR = path.join(DATA_DIR, 'beats');
 // Gemini Live models (text in, their own voice out): one socket for the chat, the key read as the Gemini voice reads it.
-const liveChat = createLiveChat({ getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data) });
+// While the camera is on, its frames go into the session (at most one a second, livetools/camera sample: no wake of the idle timer);
+// the owner talking over the model stops what is playing.
+const liveChat = createLiveChat({
+  getKey: async () => (await voiceKey('gemini').catch(() => [null]))[0], log: (kind, data) => logLine(kind, data),
+  frames: { on: () => camera.on, frame: async () => { const i = await camera.sample(); return i ? { mimeType: i.mediaType, data: i.data } : null; } },
+  onInterrupt: () => speech.stop(),
+});
 const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
 const speech = createSpeaker({
   beatStore: { read: (name) => readJson(path.join(BEAT_DIR, `${name}.json`)), write: (name, data) => writeJson(path.join(BEAT_DIR, `${name}.json`), data) },
@@ -662,7 +670,7 @@ const userName = USER_NAME;
 // The open request's voice, if replies are spoken: draw's beat lines are said on it, in order with the reply.
 let turnVoice = null;
 // The camera: off at every start, on only by its button (panel or floating UI), off again when idle (camera.mjs).
-const camera = createCamera({ ui, changed: () => panel() });
+const camera = createCamera({ ui, changed: () => { panel(); liveChat.sync(); } });
 const { tools, hands, whereNow, frontNow: frontData, frontBounds, ink, nextTurn } = createTools({
   focus: HANDS_OK ? { start: (m, t) => startFocus(m, t), stop: () => stopFocus() } : null,
   firedReminders: () => firedReminders, camera,
@@ -1642,7 +1650,14 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     const lookups = new Set();
     watch = stallWatch(STALL_MS, () => { stalled = true; logLine('stalled', { turn, ms: Date.now() - use.t }); ctl.abort(); });
     // Live models get the words only (no pictures or tools yet); the rest of the loop is the same.
-    const events = liveOut ? liveEvents(liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}` }), sent, { player: liveOut, signal: ctl.signal }) : agentEvents(agent.prompt(content));
+    // Live models: the owner's words come as text (typed, or dictated) or, in mic mode, as audio already streamed in (AUDIO_TURN_TEXT).
+    // Tools: the same tool objects as chat (safety.mjs inside each), the picture ones answered with frames (livetools.mjs).
+    const audioIn = !!liveOut && text === AUDIO_TURN_TEXT;
+    if (liveOut && camera.on) camera.set(true, 'live'); // talking to it counts as using the camera
+    const events = liveOut ? liveEvents(liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}`, tools: liveDeclarations(tools) }), audioIn ? text : sent, {
+      player: liveOut, signal: ctl.signal, audio: audioIn, note: audioIn ? '' : camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)',
+      runTool: (call, signal) => runLiveTool(tools, call, { signal }),
+    }) : agentEvents(agent.prompt(content));
     for await (const e of events) {
       watch.event(e);
       // Lookup turns count toward usage but aren't desktop actions or examples to learn from.
@@ -2520,12 +2535,27 @@ const PRIVACY = { microphone: 'Privacy_Microphone', speech: 'Privacy_SpeechRecog
 // The mics the voice helper last listed (asked whenever the panel opens), and the pick sent to it ('' is automatic).
 let mics = { list: [], auto: '' };
 const micPick = () => send({ type: 'voice_mic', id: config.mic ?? '' });
+// Mic streaming into Gemini Live (livemic.mjs): the macOS voice helper sends raw PCM instead of dictating while a Live model is
+// the chat model. Wake-word takes still dictate (the wake phrase is found in text), so they reach Live as a text turn.
+const liveMicOn = () => MAC && VOICE_OK && !!config.voice && onLiveModel();
+let pcmMode = false;
+function syncLiveMic() { const on = liveMicOn(); if (on === pcmMode) return; pcmMode = on; send({ type: 'voice_pcm_mode', on }); if (!on) liveMic.cancel(); }
+const liveMic = createLiveMic({
+  session: () => (onLiveModel() ? liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}`, tools: liveDeclarations(tools) }) : null),
+  active: () => pcmMode && liveMicOn(),
+  startTurn: () => { speech.stop(); enqueue(AUDIO_TURN_TEXT, { interrupt: true, byVoice: true }); },
+  log: (kind, data) => logLine(kind, data),
+});
 function onVoice(m) {
   if (m.type === 'voice_state') { voiceBusy = m.state === 'listening' || m.state === 'processing'; stir(); }
   // Live conversation: a take the wake word started begins one (when it's switched on); a listen after a reply that
   // ends with no words ends it (they went quiet, or pressed Esc).
   if (m.type === 'voice_state' && m.state === 'listening' && m.mode === 'wake') startLive('wake');
   if (m.type === 'voice_state' && m.state === 'idle' && live.on && live.waiting) setTimeout(() => { if (live.on && live.waiting && !live.heard && !busy) endLive('quiet'); }, 800);
+  if (m.type === 'voice_state' && m.state === 'listening' && m.mode !== 'wake') liveMic.begin();
+  if (m.type === 'voice_state' && m.state === 'idle' && m.cancelled) liveMic.cancel();
+  if (m.type === 'voice_pcm') return liveMic.chunk(m.data);
+  if (m.type === 'voice_pcm_end') { liveMic.end({ spoke: m.spoke !== false }).catch(() => {}); return; }
   if (m.type === 'voice_state' && m.state === 'listening') { interruptQuietly('listening'); speech.stop(); warmUp(); if (VOICE_ON()) speech.prewarm(); } // talking over it stops it
   else if (m.type === 'voice_state' && m.state === 'processing') frontSoon = { at: Date.now(), p: whereNow() };
   else if (m.type === 'voice' && m.text?.trim()) {
@@ -2539,7 +2569,7 @@ function onVoice(m) {
     onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
-  else if (m.type === 'voice_ready') micPick();
+  else if (m.type === 'voice_ready') { pcmMode = false; micPick(); syncLiveMic(); }
   else if (m.type === 'voice_mics') { mics = cleanMics(m); panel(); }
   else if (m.type === 'voice_lang') { langInfo = { id: String(m.id ?? ''), engine: String(m.engine ?? ''), online: !!m.online }; logLine('speech_lang', langInfo); panel(); }
   else if (m.type === 'voice_error') {
