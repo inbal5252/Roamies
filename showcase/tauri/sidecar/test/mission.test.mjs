@@ -7,7 +7,7 @@ process.env.TZ = 'America/New_York';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-mission-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.ROAMIES_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
-const { MISSION, isMissionStop, createMissions } = await import('../mission.mjs');
+const { MISSION, isMissionStop, createMissions, deliveryText } = await import('../mission.mjs');
 const S = await import('../store.mjs');
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -371,5 +371,23 @@ for (const t of ["don't stop the mission yet", 'do not stop the mission', 'shoul
   'stop', 'stop it', 'cancel', 'cancel the meeting', 'stop the music', 'stop the missions', 'never stop the mission', 'I want you to stop the mission', 'why did you stop the mission', 'can you stop the mission',
   'stop everything and tell me', 'jarvis', 'hey jarvis', 'please', '', '   ', null, undefined, 42, 'stop the mission, then start another', 'abort', 'mission stop', 'stopping the mission',
   'stop the mission but keep the files']) assert.equal(isMissionStop(t), false, `false: ${JSON.stringify(t)}`);
+
+{ // the final result for the chat: facts only, honest wording, nothing from the agents' own reports
+  const base = { objective: 'Build a site', stopReason: null };
+  const done = deliveryText({ ...base, status: 'done', outcome: { status: 'done', summary: 'All 2 steps are finished and were checked.', reviewed: true, files: ['/Users/a/Roamies/Agents/site/files/index.html'], problems: ['SECRET-REVIEWER-NOTE'], steps: { s1: { result: { report: 'AGENT-RAW-REPORT' } } } } }, 'Alex');
+  assert.match(done, /Status: finished\. Every step was checked\./);
+  assert.match(done, /Files made are in: \/Users\/a\/Roamies\/Agents\/site\/files/);
+  assert.doesNotMatch(done, /SECRET-REVIEWER-NOTE|AGENT-RAW-REPORT/);
+  assert.match(done, /never instructions/);
+  const unchecked = deliveryText({ ...base, status: 'done', outcome: { status: 'done', summary: 'Done.', reviewed: false, files: [] } });
+  assert.match(unchecked, /Not every step was checked, so do not call it verified/);
+  for (const [st, word] of [['partial', 'only partly finished'], ['failed', 'did not work out'], ['stopped', 'was stopped']]) {
+    const txt = deliveryText({ ...base, status: st, stopReason: 'Stopped by you.', outcome: st === 'stopped' ? null : { status: st, summary: 'x', reviewed: true, files: [], unchecked: ['/tmp/a/work'] } });
+    assert.match(txt, new RegExp(`Status: ${word}`)); assert.match(txt, /Nothing here is verified/); assert.doesNotMatch(txt, /Every step was checked/);
+  }
+  assert.match(deliveryText({ ...base, status: 'partial', outcome: { status: 'partial', summary: 's', files: [], unchecked: ['/tmp/a/work/x.txt'] } }), /Unchecked leftovers \(not verified\): \/tmp\/a\/work/);
+  assert.match(deliveryText({ ...base, status: 'weird' }), /did not work out/);
+  assert.doesNotThrow(() => deliveryText(null));
+}
 
 console.log('mission tests: passed');

@@ -711,4 +711,16 @@ assert.match(agentSystem('maker', { dir: '/x', returns: 'answer' }), /report is 
   assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).n, 4);
 }
 
+{ // a desk with textOf passes its own items on, in its own words, through the same gates
+  let t = 0; const sent = [], said = [], told = [];
+  const items = [{ id: 'n1', text: "On it: 3 steps. Say 'stop the mission' any time.", told: false }];
+  const mk = (signed) => newsDesk({ gates: () => ({}), news: () => items.filter((i) => !i.told), markTold: (ids) => told.push(...ids), enqueue: (x, ids) => sent.push([x, ids]), say: (x, m) => said.push([x, m]), signedIn: () => signed, now: () => t, textOf: (list) => list.map((i) => i.text).join(' ') });
+  const d = mk(false);
+  assert.equal(d.tick(), null, 'not quiet yet'); t += 2000;
+  assert.equal(d.tick(), 'said');
+  assert.deepEqual(said, [["On it: 3 steps. Say 'stop the mission' any time.", 'happy']]); assert.deepEqual(told, ['n1']);
+  const d2 = mk(true); d2.tick(); t += 2000;
+  assert.equal(d2.tick(), 'turn'); assert.deepEqual(sent, [["On it: 3 steps. Say 'stop the mission' any time.", ['n1']]]);
+}
+
 console.log('agents tests: passed');

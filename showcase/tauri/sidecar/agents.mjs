@@ -121,8 +121,9 @@ export function canNudge(s = {}) {
 const fallbackLine = (items) => items.map((i) => (i.kind === 'ask' ? `${i.title} is waiting for your yes: ${i.question}` : i.kind === 'failed' ? `${i.title} couldn't finish: ${i.reason}` : `Done: ${i.outcome}`)).join(' ');
 /** Passing the news on. tick (every second): one system turn for every fresh item once canNudge passes, or with no
  *  model, a plain line. along: what rides on their own message (old news too). started: a news turn began, so its
- *  items count as told however it goes. stir: something changed, so the quiet clock restarts. */
-export function newsDesk({ gates, news, markTold, enqueue, say, signedIn, userName = 'the user', now = Date.now }) {
+ *  items count as told however it goes. stir: something changed, so the quiet clock restarts.
+ *  textOf(items) -> string (optional): the words for items that are not agent news; {id, text} items, said or sent as they are. */
+export function newsDesk({ gates, news, markTold, enqueue, say, signedIn, userName = 'the user', now = Date.now, textOf = null }) {
   let quietSince = now(), last = '';
   const stir = () => { quietSince = now(); };
   function tick() {
@@ -132,9 +133,10 @@ export function newsDesk({ gates, news, markTold, enqueue, say, signedIn, userNa
     const items = news().filter((i) => !i.old);
     if (!items.length || !canNudge({ ...g, quietMs: now() - quietSince })) return null;
     const ids = items.map((i) => i.id);
-    if (signedIn()) { enqueue(newsText(items, userName), ids); return 'turn'; }
+    if (signedIn()) { enqueue(textOf ? textOf(items) : newsText(items, userName), ids); return 'turn'; }
     markTold(ids);
-    say(fallbackLine(items), items.some((i) => i.kind !== 'done') ? 'concerned' : 'happy');
+    if (textOf) say(textOf(items), 'happy'); // textOf: items made elsewhere (mission milestones): their own text, never the agent wording
+    else say(fallbackLine(items), items.some((i) => i.kind !== 'done') ? 'concerned' : 'happy');
     return 'said';
   }
   function along(text, { intro = false, news: isNews = false, agentish = false } = {}) {
