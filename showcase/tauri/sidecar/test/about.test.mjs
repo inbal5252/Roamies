@@ -38,6 +38,6 @@ for (const t of [mac, win, linux]) {
   assert.match(t, /Scheduled Jobs: work a background agent does at set times, made by asking you \(schedule_job\)[^]*Run Now, Pause or Resume, and Remove/);
   assert.match(t, /Connections \(apps and services you use through their MCP servers[^]*only added by asking you[^]*the button Connect an App/);
 }
-assert.match(mac, /kept in the Keychain\) and Routines/);
+assert.match(mac, /kept in a private file in the Roamies folder\) and Routines/);
 assert.match(win, /kept in the Windows key store\) and Routines/);
 console.log('about (jobs, skills, connections) tests: passed');

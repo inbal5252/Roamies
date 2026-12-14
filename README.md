@@ -81,7 +81,7 @@ quizzes you answer with a click.
 - **The Roamies panel:** click the menu bar or tray icon (on Linux, **Open Panel** in its menu) for what it's doing, what it remembers, and every setting.
 - **Safe by default:** file edits, commands and app control stay off until you turn them on, and risky steps always ask.
 - **Shows its work:** every tool plays its own animation, so you can see what it's doing.
-- **Where keys live:** your Fish Audio or Gemini voice key stays in the macOS Keychain (encrypted with Windows DPAPI on Windows, in your desktop's keyring on Linux). AI sign-ins are stored in `~/.gg/auth.json`, shared with GG Coder.
+- **Where keys live:** your Fish Audio or Gemini voice key stays in a private file on macOS, `~/Roamies/Data/secrets.json`, readable only by you (never the Keychain; encrypted with Windows DPAPI on Windows, in your desktop's keyring on Linux). AI sign-ins are stored in `~/.gg/auth.json`, shared with GG Coder.
 - **Out of the way:** no Dock or taskbar button, a shortcut shows or hides it (see the table), Esc stops a reply.
 - **Updates itself:** updates are signature-checked before they install, then it restarts itself. The Windows installer isn't code-signed yet, so SmartScreen warns the first time. On Linux only the AppImage updates itself.
 - **Quick setup:** permissions, sign-in and a short chat so it gets to know you.
@@ -264,7 +264,7 @@ about the screen, go to the AI provider you pick. [PRIVACY.md](PRIVACY.md) lists
 2. Drag Roamies from Applications to the Trash.
 3. Delete the `~/Roamies` folder (your settings, memory, chats, skills and what agents made), and `~/.gg/sidekick`
    and `~/.gg/sidekick.json` if they're there from an older version. Keep `~/.gg/auth.json` if you use GG Coder.
-4. Open Keychain Access, search for "Roamies" and delete the Fish Audio and Gemini voice keys.
+4. Keys from an older version may still sit in Keychain Access (search for "Roamies"); this version never reads them, so delete them there if you like.
 
 **Windows:**
 

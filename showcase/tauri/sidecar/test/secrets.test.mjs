@@ -4,31 +4,38 @@ import os from 'node:os';
 import path from 'node:path';
 import { createSecrets, retryLoad, runInput } from '../secrets.mjs';
 
-// macOS: the helper gets the secret on stdin only, never in its arguments.
+// macOS: a 0600 file in the data folder, written atomically; the Keychain (the helper, `security`) is never run.
 {
-  const calls = [], kc = new Map();
-  const exec = async (cmd, args, input = '') => {
-    calls.push({ cmd, args, input });
-    const [c, name] = args;
-    if (c === 'secret-set') { kc.set(name, input); return { code: 0, stdout: '{"ok":true}' }; }
-    if (c === 'secret-get') return { code: 0, stdout: JSON.stringify(kc.has(name) ? { ok: true, found: true, value: kc.get(name) } : { ok: true, found: false }) };
-    if (c === 'secret-delete') { kc.delete(name); return { code: 0, stdout: '{"ok":true}' }; }
-  };
-  const s = createSecrets({ platform: 'darwin', hands: '/x/roamies-hands', exec });
-  assert.equal(s.kind, 'keychain');
-  assert.equal(await s.get('fish-audio'), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sec-mac-'));
+  const prev = process.env.ROAMIES_DATA_DIR; delete process.env.ROAMIES_DATA_DIR;
+  const calls = [];
+  const exec = async (cmd, args) => { calls.push([cmd, ...args]); return { code: 0, stdout: '' }; };
+  const s = createSecrets({ platform: 'darwin', hands: '/x/roamies-hands', dataDir: path.join(dir, 'Data'), exec });
+  assert.equal(s.kind, 'file');
+  assert.equal(await s.get('fish-audio'), null, 'missing is "not set", with no prompt and no error');
   await s.set('fish-audio', 'sk-fish-SECRET');
+  await s.set('sync-key', 'c3luYw==');
+  const file = path.join(dir, 'Data', 'secrets.json');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(dir, 'Data')).mode & 0o777, 0o700);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'Data')), ['secrets.json'], 'no temp file left behind');
   assert.equal(await s.get('fish-audio'), 'sk-fish-SECRET');
-  assert.ok(calls.every((c) => !c.args.join(' ').includes('SECRET')), 'never in argv');
-  assert.equal(calls.find((c) => c.args[0] === 'secret-set').input, 'sk-fish-SECRET');
+  assert.equal(await createSecrets({ platform: 'darwin', dataDir: path.join(dir, 'Data'), exec }).get('sync-key'), 'c3luYw==', 'survives a restart');
   await s.delete('fish-audio');
   assert.equal(await s.get('fish-audio'), null);
+  assert.equal(await s.get('sync-key'), 'c3luYw==', 'others stay');
   await assert.rejects(s.get('../etc'), /bad secret name/);
-  const broken = createSecrets({ platform: 'darwin', hands: '/x', exec: async () => ({ code: 1, stdout: '{"ok":false,"error":"keychain read failed (-25308)"}' }) });
-  await assert.rejects(broken.get('fish-audio'), /-25308/);
-  await assert.rejects(broken.set('fish-audio', 'k'), /keychain/);
-  const garbage = createSecrets({ platform: 'darwin', hands: '/x', exec: async () => ({ code: -1, stdout: '' }) });
-  await assert.rejects(garbage.set('fish-audio', 'k'), /keychain unavailable/, 'a missing helper is a failure, not a silent save');
+  assert.deepEqual(calls, [], 'nothing was executed: no helper, no security CLI, no Keychain');
+  // A damaged file is never overwritten; reading it says "not set".
+  fs.writeFileSync(file, '{oops');
+  assert.equal(await s.get('sync-key'), null);
+  await assert.rejects(s.set('fish-audio', 'k'), /key file/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{oops');
+  // A folder that can't be written is an error, not a silent success.
+  const blocked = createSecrets({ platform: 'darwin', dataDir: path.join(file, 'nope') });
+  await assert.rejects(blocked.set('fish-audio', 'k'), /key file/);
+  if (prev) process.env.ROAMIES_DATA_DIR = prev;
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 // Windows: DPAPI through PowerShell, secret on stdin; only the sealed blob is written to disk.

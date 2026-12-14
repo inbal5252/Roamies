@@ -239,8 +239,8 @@ const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true })
 if (migratedSafety) saveConfig(); // keep the marker, so a later "off" is never switched back on
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
-// The key is the user's own: in the Keychain (macOS), DPAPI-encrypted (Windows) or the desktop's keyring (Linux),
-// never in the config or logs.
+// The key is the user's own: in a 0600 file in the data folder (macOS; never the Keychain, which prompts for a password
+// an unsigned dev build can't satisfy), DPAPI-encrypted (Windows) or the desktop's keyring (Linux), never in the config or logs.
 // Each service has its own: secret is its name in that store, site is where a key comes from.
 const TTS = {
   fish: { id: 'fish', name: 'Fish Audio', secret: 'fish-audio', site: 'fish.audio' },
@@ -252,6 +252,9 @@ const tts = () => TTS[config.tts] ?? TTS.fish;
 // Which have a key to speak with: 'own' (saved for the voice), 'shared' (Gemini only: the AI's Gemini key, from the
 // Model page, when no key was saved just for the voice) or false. For the one in use, speech.on says.
 const ttsKeys = { fish: false, gemini: false };
+// A key the settings say was saved, but the store doesn't have: on macOS, one an older build kept in the Keychain,
+// which is never read. It has to be entered again once; the panel says so.
+const keyLost = { fish: false, gemini: false };
 const hasVoiceKey = (id) => (id === tts().id ? speech.on : !!ttsKeys[id]);
 // The key the AI uses for Gemini, if it's an API key (the same Google AI Studio key speaks too).
 const brainGeminiKey = () => auth.resolveApiKey('gemini').then((c) => c?.accessToken || null).catch(() => null);
@@ -260,11 +263,12 @@ async function voiceKey(id) {
   // Linux: reading the keyring can pop up an "unlock your keyring" dialog (an auto-login desktop leaves it locked),
   // so it's only read once a key has been saved there (fishKeySaved, geminiKeySaved).
   const own = LINUX && !config[`${id}KeySaved`] ? null : await secrets.get(TTS[id].secret);
+  keyLost[id] = !own && !!config[`${id}KeySaved`] && !LINUX;
   if (own) return [own, 'own'];
   const shared = id === 'gemini' ? await brainGeminiKey() : null;
   return shared ? [shared, 'shared'] : [null, false];
 }
-const secrets = createSecrets({ hands: process.env.ROAMIES_HANDS || '', dataDir: DATA_DIR });
+const secrets = createSecrets({ dataDir: DATA_DIR });
 let voiceProblemAt = 0;
 // Beats made on this computer (a Gemini voice's, or a Fish voice the app doesn't ship) are kept, so each voice
 // and model's are only made once.
@@ -315,12 +319,12 @@ async function useTts(id, key) {
   if (speech.provider === id) speech.setKey(key);
 }
 aimSpeaker(tts().id);
-// Read once, and again later if the keychain couldn't be read yet (locked at login, or its prompt unanswered): before,
-// one failed read left spoken replies off until the app restarted.
+// Read once, and again later if the store couldn't be read yet: before, one failed read left spoken replies off until
+// the app restarted.
 const voiceKeysLoaded = retryLoad(async () => {
   for (const t of Object.values(TTS)) {
     if (t.local) continue;
-    const [k, kind] = await voiceKey(t.id); // throws while the keychain can't be read, and is tried again later
+    const [k, kind] = await voiceKey(t.id); // throws while the store can't be read, and is tried again later
     ttsKeys[t.id] = kind;
     if (k && t === tts() && !speech.on) speech.setKey(k);
   }
@@ -724,7 +728,7 @@ tools.push(...createMcpTools({
   mcp, ask, isYes, userName, checkCall: checkMcpCall, openUrl: (u) => openUrl(u),
   allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow,
   trusted: (server) => !!config.mcpTrustAll || config.mcpTrust?.[server] === 'always',
-  keyStore: MAC ? 'Keychain' : LINUX ? 'keyring' : 'Windows key store',
+  keyStore: MAC ? 'Roamies settings folder' : LINUX ? 'keyring' : 'Windows key store',
 }));
 // Linux: the desktop in one round trip, instead of list_windows plus a few window_control calls.
 if (process.platform === 'linux' && HANDS_OK) tools.push({
@@ -2049,7 +2053,7 @@ function setGeminiVoice(v) {
 async function removeVoiceKey(id = tts().id) {
   const t = TTS[id];
   if (!t) return;
-  try { await secrets.delete(t.secret); } catch { return say(`I couldn't remove the key${MAC ? ' from your Keychain' : LINUX ? ' from your keyring' : ''}. Try again in a moment.`, 'concerned'); }
+  try { await secrets.delete(t.secret); } catch { return say(`I couldn't remove the key${MAC ? ' from the Roamies settings folder' : LINUX ? ' from your keyring' : ''}. Try again in a moment.`, 'concerned'); }
   if (config[`${id}KeySaved`]) { config[`${id}KeySaved`] = false; saveConfig(); }
   ttsKeys[id] = false;
   const used = t === tts();
@@ -2062,7 +2066,7 @@ async function removeVoiceKey(id = tts().id) {
 
 // A key for Fish Audio or Gemini: checked, saved, and that service is then the one that speaks.
 // note(text, bad, problem): typed into the panel or the setup guide, so how it went shows there too, next to the field.
-const KEY_STORE = MAC ? 'Keychain' : LINUX ? 'keyring' : '';
+const KEY_STORE = MAC ? 'Roamies' : LINUX ? 'keyring' : '';
 async function voiceKeyLogin({ provider = tts().id, thenVoice = false, given = null, note = null } = {}) {
   const t = TTS[provider];
   if (!t) return;
@@ -2089,7 +2093,7 @@ async function voiceKeyLogin({ provider = tts().id, thenVoice = false, given = n
     const p = problem('key', e, { store: KEY_STORE });
     return say(p.text, 'concerned', p);
   }
-  ttsKeys[t.id] = 'own';
+  ttsKeys[t.id] = 'own'; keyLost[t.id] = false;
   config.tts = t.id;
   if (thenVoice || config.replies !== 'voice') config.replies = 'voice';
   saveConfig(); agentStale = true;
@@ -2237,7 +2241,7 @@ async function syncPass() {
     const state = snap.trusted ? readJson(SYNC_STATE) ?? undefined : undefined;
     // The folder key, from this computer's secret store (put there at setup; never the passphrase itself).
     if (!syncKey) { const k = config.syncKeySaved ? await secrets.get(SYNC_KEY).catch(() => null) : null; syncKey = k ? Buffer.from(k, 'base64') : null; }
-    if (!syncKey) { syncInfo = { at: syncInfo.at, error: 'no passphrase on this computer: set up sync again' }; return; }
+    if (!syncKey) { syncInfo = { at: syncInfo.at, error: config.syncKeySaved ? "the sync key isn't stored on this computer any more (Roamies no longer uses the Keychain): set up sync again with your passphrase" : 'no passphrase on this computer: set up sync again' }; return; }
     const remotes = await readRemotes(dir, config.syncDevice, syncKey);
     const r = syncMerge({ local: snap, state, remotes, device: config.syncDevice, name: os.hostname() });
     if (tooMuchGone(r) && !syncAllowOnce) {
@@ -2451,7 +2455,7 @@ function panelState() {
     size: sizeNow(), sizes: SIZES,
     replies: VOICE_ON() ? 'voice' : 'text', keepReplies: !!config.keepReplies, tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
     fishModel: config.fishModel, fishModels: FISH_CHOICES, fishLongModel: config.fishLongModel, fishLongAfter: config.fishLongAfter, fishLongAfters: FISH_LONG_AFTERS, fishLongApp: !!config.fishLongApp, fishVoice: config.fishVoices?.[config.look] ?? null, fishFree: tts().id === 'fish' && speech.on && speech.model.endsWith('-free'),
-    geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
+    geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared', keyLost: { fish: keyLost.fish && !hasVoiceKey('fish'), gemini: keyLost.gemini && !hasVoiceKey('gemini') },
     geminiLiveVoice: onLiveModel() ? config.geminiLiveVoice || LIVE_DEFAULT_VOICE : null, // set only while a Gemini Live model is the chat model
     geminiModel: config.geminiModel, geminiModels: GEMINI_CHOICES,
     studio: tts().local ? studioState() : null,
@@ -2812,7 +2816,7 @@ async function onMenu(id, via) {
     const prep = await prepareFolder(r.dir, pass).catch((e) => ({ error: `I couldn't write to that folder (${String(e?.code ?? e?.message ?? e).slice(0, 40)}).` }));
     if (prep.error) { say(prep.error, 'concerned'); return; }
     try { await secrets.set(SYNC_KEY, prep.key.toString('base64')); config.syncKeySaved = true; } catch {
-      say(`I couldn't save the sync key${MAC ? ' in your Keychain' : LINUX ? ' in your keyring' : ''}, so I won't sync. Try again in a moment.`, 'concerned'); return;
+      say(`I couldn't save the sync key${MAC ? ' in the Roamies settings folder' : LINUX ? ' in your keyring' : ''}, so I won't sync. Try again in a moment.`, 'concerned'); return;
     }
     syncKey = prep.key;
     if (!config.syncDevice) config.syncDevice = newDevice();
@@ -3009,7 +3013,7 @@ function obState() {
     size: sizeNow(),
     replies: VOICE_ON() ? 'voice' : 'text', // voice only when it can really speak: a service picked without its key yet shows as text
     tts: tts().id, fishKey: hasVoiceKey('fish'), geminiKey: hasVoiceKey('gemini'),
-    geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared',
+    geminiVoice: geminiVoice(), geminiVoices: GEMINI_VOICES, geminiShared: ttsKeys.gemini === 'shared', keyLost: { fish: keyLost.fish && !hasVoiceKey('fish'), gemini: keyLost.gemini && !hasVoiceKey('gemini') },
     studio: tts().local ? studioState() : null,
   });
 }

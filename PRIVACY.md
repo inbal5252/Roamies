@@ -59,7 +59,7 @@ Each provider's own privacy policy applies to what is sent to it.
 - **Memory sync (off by default):** if you choose a sync folder, Roamies writes your reminders, commitments and
   remembered facts to `Roamies Sync/<random id>.json` in it, so your other computer can read them. Everything in that
   folder is encrypted (AES-256-GCM) with a key made from a passphrase you type on each computer; the key is kept in
-  your Keychain (macOS), with DPAPI (Windows) or in your keyring (Linux), and the passphrase itself isn't stored. Your
+  a private file in your Roamies folder (macOS), with DPAPI (Windows) or in your keyring (Linux), and the passphrase itself isn't stored. Your
   sync service sees only encrypted files and random file names. Conversations, sign-ins and keys are never written
   there. Stop syncing in the panel to remove the key from this computer; the folder copy stays until you delete it.
 - The screen is captured only when Roamies answers something about your screen, or when you mark an area. On Linux
@@ -95,7 +95,7 @@ permission states, and your settings. Keys, tokens, email addresses, names, your
 first. Nothing is uploaded: it stays on your computer unless you choose to send it (for example by attaching it to a
 GitHub issue).
 
-Your Fish Audio key, your Gemini voice key and the keys for your connections are kept in the macOS Keychain, encrypted with DPAPI on Windows, or in your desktop's keyring
+Your Fish Audio key, your Gemini voice key and the keys for your connections are kept on macOS in a private file (`~/Roamies/Data/secrets.json`, readable only by you, never in the Keychain), encrypted with DPAPI on Windows, or in your desktop's keyring
 (through the Secret Service) on Linux.
 
 You can see what Roamies remembers on the panel's **Memory** page, and remove it with **Forget** or

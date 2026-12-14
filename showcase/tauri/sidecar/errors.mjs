@@ -72,7 +72,7 @@ const AREAS = {
     unknown: () => "That key didn't save. Try again.",
     known: [
       ['E31', /secret-tool isn't installed/i, () => 'Install secret-tool (libsecret), then try again.'],
-      ['E32', /keyring|keychain|could not protect the key|secret service/i, (c) => (c.store ? `${c.store} didn't save the key. Try again.` : "The key didn't save safely. Try again."), true],
+      ['E32', /keyring|keychain|could not protect the key|key file|secret service/i, (c) => (c.store ? `${c.store} didn't save the key. Try again.` : "The key didn't save safely. Try again."), true],
       ['E33', /\b40[13]\b|unauthori[sz]ed|(?:invalid|incorrect|bad).{0,6}(?:api.?)?key|refused/i, () => "That key didn't work. Copy it again and retry."],
       ['E34', DISK_FULL, () => 'Not enough disk space to save the key. Free some up.'],
       ['E35', NO_ACCESS, () => "The key didn't save to disk. Try again.", true],
