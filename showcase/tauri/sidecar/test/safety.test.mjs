@@ -1,6 +1,6 @@
 // The safety rules: what runs on its own, what needs a yes, what never runs. Run: npm test
 import assert from 'node:assert/strict';
-import { ASK, BLOCK, SAFE, checkCamera, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
+import { ASK, BLOCK, SAFE, checkCamera, checkDrawAction, checkFact, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
@@ -847,3 +847,10 @@ console.log('safety loophole tests: passed');
 assert.equal(checkCamera(true).level, SAFE, 'look works while the camera is on');
 assert.equal(checkCamera(false).level, BLOCK, 'look is refused while the camera is off');
 assert.match(checkCamera(false).reason, /camera button/, 'and says to press the camera button');
+
+// remember_fact: ordinary facts are SAFE; passwords, codes, keys and card numbers are refused with a reason to say out loud.
+for (const t of ['Prefers metric units', 'Lives in Haifa and works from home on Fridays', 'Daughter Maya starts school in September', 'Phone is 054 123 4567']) assert.equal(checkFact(t).level, SAFE, `fact ok: ${t}`);
+for (const t of ['My wifi password is hunter2', 'PIN is 4821', 'Card number 4111 1111 1111 1111', '4111111111111111', 'The API key is sk-abcdefghijklmnopqrstuvwx', 'token ghp_abcdefghijklmnopqrstuvwxyz0123', 'AKIAIOSFODNN7EXAMPLE1', 'cvv 123', 'seed phrase: apple pear', 'ab', '', 'aGVsbG8gd29ybGQgdGhpcyBpcyBhIGxvbmcgc2VjcmV0IHN0cmluZw==']) {
+  const v = checkFact(t); assert.equal(v.level, BLOCK, `fact refused: ${t}`); assert.ok(v.reason.length > 10, 'with a reason');
+}
+console.log('fact safety tests: passed');

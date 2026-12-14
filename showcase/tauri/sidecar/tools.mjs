@@ -9,11 +9,11 @@ import { fileURLToPath } from 'node:url';
 import { createWebFetchTool, createWebSearchTool, runSideWebSearch, runSideWebSearchViaClaudeCode } from '@kenkaiiii/gg-engine';
 import { z } from 'zod';
 import { parseSipsSize, readProblem, rematch, sameBounds, shotFits, shotMap, shotProblem, shotUnits, snapRect, toScreen } from './pointing.mjs';
-import { ASK, BLOCK, checkCamera, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
+import { ASK, BLOCK, SAFE, checkCamera, checkFact, checkDrawAction, checkFetch, checkOpen, checkRead, checkWrite, classifyCommand, isRiskyClick, isYes, riskyKind } from './safety.mjs';
 import { CARDS, DrawArgs, drawModelSchema, LIMITS, checkDraw, createLists, createParts, createPhotos, describeParts, faviconFor, pickTextMatch, quizNote, readSecs, resolveTargets, unjson } from './draw.mjs';
 import { plain } from './intro.mjs';
 import { linuxSession, seesPointer } from './platform.mjs';
-import { addCommitment, forgetFact, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
+import { FACT_CAP, addCommitment, addFact, forgetFact, listFacts, getCommitment, parseDue, parseRepeat, repeatLabel, updateCommitment } from './store.mjs';
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
@@ -346,7 +346,7 @@ export function oneYesNoAtATime(ask) {
   };
 }
 
-export function createTools({ allowActions, ui, ask, openUrl, onCommitments, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, camera = null }) {
+export function createTools({ allowActions, ui, ask, openUrl, onCommitments, onFacts = () => {}, focus = null, firedReminders = () => [], showList, fmtWhen, commitmentsText, userName, onPlan = () => {}, speak = () => false, onHandoff = () => {}, watchClicks = () => {}, onInkGone = () => {}, askShell = async () => ({ ok: false, error: 'Roamies isn\'t running.' }), workdir = HOME, own = null, sideSearch = async () => null, pointScale = () => 'pixels', skipAllow = () => false, jobs = null, skills = null, saveAvatarPin = () => {}, camera = null }) {
   // Relative paths (and run_command) start in workdir: ~/Roamies for the chat, its own folder for an agent.
   const at = (p) => { const s = String(p ?? ''); return /^~(?=$|\/|\\)/.test(s) || path.isAbsolute(s) || /^[a-z]:[\\/]/i.test(s) ? s : path.join(workdir, s); };
   const where = workdir === HOME ? "the user's home folder" : `its working folder (${workdir})`;
@@ -1234,9 +1234,37 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
       },
     },
     {
-      name: 'forget_fact', description: 'Delete a saved fact that is wrong or that the user asks you to forget. Ids are in the memory section of the <live-state> block.',
-      parameters: z.object({ id: z.string() }),
-      execute: async ({ id }) => { const f = await forgetFact(id); if (!f) throw new Error(`No fact with id ${id}.`); return `Forgot: ${f.text}`; },
+      name: 'remember_fact',
+      description: `Save one lasting fact right now when ${userName} asks you to remember something ("remember that …", "keep in mind …"). text: short, durable, in third person about them ("Prefers metric units"), only what they said, never your guesses. Not for reminders or to-dos (remember_commitment). Passwords, codes, keys and card numbers are refused: tell ${userName} why. A repeat of a known fact is fine.`,
+      parameters: z.object({ text: z.string().min(3).max(240) }),
+      execute: async ({ text }) => {
+        const v = checkFact(text);
+        if (v.level !== SAFE) throw new Error(v.reason);
+        const before = listFacts(), full = before.length >= FACT_CAP;
+        const f = await addFact(text);
+        onFacts(f);
+        const isNew = !before.some((x) => x.id === f.id);
+        return `${isNew ? 'Saved' : 'Already knew'}: ${f.text}${isNew && full ? ' (memory was full, so the oldest fact was dropped)' : ''}.`;
+      },
+    },
+    {
+      name: 'forget_fact', description: 'Delete a saved fact that is wrong or that the user asks you to forget. Give id (in the memory section of the <live-state> block) or about: a few words from the fact, which must match exactly one. Say what was removed.',
+      parameters: z.object({ id: z.string().optional(), about: z.string().max(120).optional() }),
+      execute: async ({ id, about }) => {
+        let target = id;
+        if (!target) {
+          const w = String(about ?? '').toLowerCase().match(/[a-z0-9]{3,}/g) ?? [];
+          if (!w.length) throw new Error('Give the fact id, or a few words from the fact.');
+          const hits = listFacts().filter((f) => w.every((x) => f.text.toLowerCase().includes(x)));
+          if (!hits.length) throw new Error(`No saved fact mentions "${about}".`);
+          if (hits.length > 1) throw new Error(`More than one fact matches "${about}": ${hits.slice(0, 5).map((f) => `${f.id}: ${f.text}`).join('; ')}. Ask which one, or call again with its id.`);
+          target = hits[0].id;
+        }
+        const f = await forgetFact(target);
+        if (!f) throw new Error(`No fact with id ${target}.`);
+        onFacts(f);
+        return `Forgot: ${f.text}`;
+      },
     },
     {
       // The step trail on screen. Free to call: always alongside other tool calls, never in a turn of its own.

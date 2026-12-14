@@ -650,6 +650,25 @@ export function checkSkill(text) {
   return verdict(SAFE);
 }
 
+// ---------- remember_fact ----------
+
+// Things never saved to memory, because memory goes into every prompt: passwords and codes, card numbers, keys and tokens.
+const FACT_SECRET = [
+  /\b(?:pass(?:word|code|phrase)|pwd|pin(?: code| number)?|cvv|cvc|security code|secret|api[ _-]?key|access[ _-]?key|auth(?:orization)? token|bearer|token|credentials?|seed phrase|recovery (?:phrase|code)|private key|2fa|one[- ]time (?:code|password)|otp|ssn|social security)\b/i,
+  /\b(?:\d[ -]?){13,19}\b/, // card, account or ID numbers
+  /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/, /\bgh[pousr]_[A-Za-z0-9]{20,}/, /\bAKIA[0-9A-Z]{12,}/, /\bxox[abprs]-[A-Za-z0-9-]{10,}/, /\bAIza[0-9A-Za-z_-]{20,}/,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----/, /\b[A-Za-z0-9+/_-]{32,}={0,2}(?![A-Za-z0-9])/, // a long unbroken key-like string
+  /\b[A-Z]{2}\d{2}[ ]?[A-Z0-9]{4}[ ]?(?:\d{4}[ ]?){2,7}\d{1,4}\b/, // IBAN
+];
+
+/** A fact about to be saved to memory: SAFE, or BLOCK with a reason to say out loud (no secrets, passwords or card numbers). */
+export function checkFact(text) {
+  const t = String(text ?? '').trim();
+  if (t.length < 3) return verdict(BLOCK, 'There is nothing to remember in that.');
+  if (FACT_SECRET.some((re) => re.test(t))) return verdict(BLOCK, "That looks like a password, code, key or card number, and I don't keep those in memory because it is read back into every conversation. A password manager is the right place for it.");
+  return verdict(SAFE);
+}
+
 // ---------- MCP connections ----------
 
 export const MCP_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/i;
