@@ -95,4 +95,44 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
   assert.match(side, /migrateSafetyDefaults\(saved\)/, 'loadConfig migrates the saved settings');
 }
 
+// 5. Mission prompts (review finding 2): a bare yes only counts if the question was read aloud in the last 90 s;
+//    "allow <class>" works without speech and only for that prompt's class; the on-screen buttons are not affected.
+{
+  const { allowPhrase, SPOKEN_WINDOW_MS } = await import('../voiceallow.mjs');
+  assert.equal(SPOKEN_WINDOW_MS, 90_000);
+  const T = 1_000_000;
+  const mk = (cls, spokenAt) => { const b = createVoiceAsks(); let got = null; b.add('m1', (v) => { got = v; }, true, { cls, spokenAt }); return { b, get: () => got }; };
+
+  { const { b, get } = mk('payment', null);
+    assert.equal(b.answer('yes', T), null, 'a stray yes with no spoken prompt is ignored');
+    assert.equal(b.answer('no', T), null, 'and so is a stray no');
+    assert.equal(get(), null); assert.equal(b.size, 1, 'the prompt is still open'); }
+  { const { b, get } = mk('payment', T - 5_000);
+    assert.deepEqual(b.answer('yes please', T), { id: 'm1', verdict: 'yes' }); assert.equal(get(), 'yes'); }
+  { const { b, get } = mk('payment', T - 5_000);
+    assert.deepEqual(b.answer('no', T), { id: 'm1', verdict: 'no' }); assert.equal(get(), 'no'); }
+  { const { b } = mk('payment', T - 90_001);
+    assert.equal(b.answer('yes', T), null, 'a prompt spoken more than 90 s ago is stale'); }
+  { const { b } = mk('payment', T - 90_000);
+    assert.ok(b.answer('yes', T), 'exactly 90 s is still fresh'); }
+  for (const phrase of ['allow payment', 'Allow payments', 'allow payments.', 'yes allow payments', 'allow payments please', 'allow the payments']) {
+    const { b, get } = mk('payment', null);
+    assert.deepEqual(b.answer(phrase, T), { id: 'm1', verdict: 'yes' }, phrase); assert.equal(get(), 'yes');
+  }
+  { const { b, get } = mk('payment', null);
+    assert.equal(b.answer('allow messages', T), null, 'another class does not approve a payment'); assert.equal(get(), null);
+    assert.equal(b.answer('allow payments and send everything', T), null, 'the whole utterance must be the phrase');
+    assert.equal(b.answer('allow it', T), null, 'a bare "allow it" is not enough for a mission prompt'); }
+  for (const [cls, phrase] of [['message', 'allow messages'], ['message', 'allow message'], ['public', 'allow posts'], ['public', 'allow publishing'], ['delete', 'allow deleting'], ['delete', 'allow deletions'], ['account', 'allow accounts'], ['install', 'allow installs'], ['install', 'allow installing']]) {
+    const { b } = mk(cls, null); assert.ok(b.answer(phrase, T), `${cls}: ${phrase}`);
+  }
+  assert.equal(allowPhrase('allow payments', null), null);
+  { const { b } = mk(null, null); assert.equal(b.answer('allow payments', T), null, 'an unclassed mission prompt needs the buttons or a spoken question'); }
+  { // ordinary (non-mission) prompts behave exactly as before
+    const b = createVoiceAsks(); let got = null; b.add('p1', (v) => { got = v; }, true);
+    assert.deepEqual(b.answer('yes', T), { id: 'p1', verdict: 'yes' }); assert.equal(got, 'yes');
+    const c = createVoiceAsks(); c.add('p2', () => {}, true); assert.equal(c.answer('allow payments', T), null);
+  }
+}
+
 console.log('voiceallow: ok');

@@ -189,10 +189,10 @@ export function createMissionApprovals({ ask, perClassCap = 20, timeoutMs = ORCH
     const { cls, clipped } = classify(question, { command, reason });
     if (!cls) {
       if (!always && skipAllow) return true;
-      return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true }, signal);
+      return askOnce({ placeholder: question, choices: ['Allow', "Don't allow"], always: true, mission: { cls: null } }, signal);
     }
     if (st.classes.has(cls) && st.classes.get(cls) < perClassCap) { st.classes.set(cls, st.classes.get(cls) + 1); return true; }
-    const yes = await askOnce({ placeholder: `${question}${clipped ? ' This is a long command that may change or remove files.' : ''} Allow ${cls} actions for the rest of this mission?`, choices: ['Allow', "Don't allow"], always: true }, signal);
+    const yes = await askOnce({ placeholder: `${question}${clipped ? ' This is a long command that may change or remove files.' : ''} Allow ${cls} actions for the rest of this mission?`, choices: ['Allow', "Don't allow"], always: true, mission: { cls } }, signal);
     if (!yes || live.get(missionId) !== st) return false; // said no, or the mission ended while the question was open
     st.classes.set(cls, 1);
     return true;

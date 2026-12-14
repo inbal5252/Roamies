@@ -47,6 +47,29 @@ function adapter(askFn) {
   gates[1]('no'); await p2; assert.equal(two.awaiting.at(-1), false);
 }
 
+// ---- review finding 2: the ask is stamped with WHEN its question was really read aloud (voiceallow.mjs gates a bare yes on it)
+{
+  const build = ({ replies, liveOn = false }) => {
+    const spoke = []; let seen;
+    const fn = runInNewContext(`${section('let missionAsks = 0;', 'const approvals = createMissionApprovals')}\nmissionAsk`, {
+      ask: async (o) => { seen = o; return 'Allow'; }, isYes, missions: { setAwaiting: noop },
+      live: { on: liveOn }, onLiveModel: () => false, config: { replies }, speakLine: (t) => spoke.push(t), Date,
+    });
+    return { fn, spoke, seen: () => seen };
+  };
+  const q = { placeholder: 'gmail: send_message {} Allow message actions for the rest of this mission?', choices: ['Allow', "Don't allow"], always: true, mission: { cls: 'message' } };
+  const voice = build({ replies: 'voice' }); const t0 = Date.now();
+  await voice.fn(q);
+  assert.equal(voice.spoke.length, 1, 'read aloud'); assert.equal(voice.seen().mission.cls, 'message');
+  assert.ok(voice.seen().mission.spokenAt >= t0 && voice.seen().mission.spokenAt <= Date.now(), 'stamped when spoken');
+  const text = build({ replies: 'text' }); await text.fn(q);
+  assert.equal(text.seen().mission.spokenAt, null, 'a bubble is not "spoken aloud"');
+  const live = build({ replies: 'voice', liveOn: true }); await live.fn(q);
+  assert.deepEqual(live.spoke, [], 'silent while Live is on'); assert.equal(live.seen().mission.spokenAt, null);
+  assert.equal(q.mission.spokenAt, undefined, 'the caller\'s object is not mutated');
+}
+
+assert.match(src, /voiceAsks\.add\(id, \(v\) => \{[^\n]*\}, byVoice, missionInfo\);/, 'showAsk registers a mission prompt with its class and spoken time');
 // ---- through the real approvals: timeout and abort mean no; skipAllow never answers a classed or `always` ask
 {
   const hang = adapter(() => new Promise(() => {}));

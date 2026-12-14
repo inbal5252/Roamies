@@ -799,18 +799,21 @@ const agents = createAgents({
 let missionAsks = 0; // prompts open right now (several mission agents can ask at once)
 // Reads a mission approval aloud (showAsk only says a generic line). With spoken replies showAsk already adds "say yes or no", so only
 // the question is added; held while Live is on, like the milestones. Control characters stripped, clipped to 160. Never throws.
+// Returns true only when the question was read ALOUD (spoken replies on): only then may a bare yes/no answer it (voiceallow.mjs).
 function speakMissionAsk(opts) {
   try {
-    if (!opts?.choices || live.on || onLiveModel()) return;
+    if (!opts?.choices || live.on || onLiveModel()) return false;
     const q = String(opts.placeholder ?? '').replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ').replace(/\s+/g, ' ').trim();
-    if (!q) return;
+    if (!q) return false;
     const line = q.length > 160 ? `${q.slice(0, 159).trimEnd()}…` : q;
     speakLine(config.replies === 'voice' ? line : `${line} Say yes or no.`, 'concerned');
-  } catch { /* speaking is a bonus; never blocks the question */ }
+    return config.replies === 'voice';
+  } catch { return false; /* speaking is a bonus; never blocks the question */ }
 }
 // A mission's yes/no goes through the same prompt as every other "always ask" (showAsk: buttons, spoken, answerable by voice).
 async function missionAsk(opts, signal) {
-  speakMissionAsk(opts);
+  const spoken = speakMissionAsk(opts);
+  if (opts?.mission) opts = { ...opts, mission: { ...opts.mission, spokenAt: spoken ? Date.now() : null } };
   missionAsks++; try { missions.setAwaiting(true); } catch { /* best effort */ }
   try { const v = await ask(opts, signal); return v === true || (typeof v === 'string' && isYes(v)); }
   finally { missionAsks--; try { missions.setAwaiting(missionAsks > 0); } catch { /* best effort */ } }
@@ -2003,19 +2006,20 @@ function ask(opts, signal) {
   return askQueued(opts, signal);
 }
 function showAsk(opts, signal) {
-  if (opts && ('command' in opts || 'reason' in opts)) { const { command: _c, reason: _r, ...plain } = opts; opts = plain; } // only a mission's approvals use these
+  let missionInfo = null;
+  if (opts && ('command' in opts || 'reason' in opts || 'mission' in opts)) { const { command: _c, reason: _r, mission, ...plain } = opts; missionInfo = mission ?? null; opts = plain; } // only a mission's approvals use these
   const id = `a${++askSeq}`;
   const to = onboarding ? ob : ui;
   // The setup guide has no buttons: its answer box takes a typed y.
   if (onboarding && opts.choices) opts = { ...opts, placeholder: `${opts.placeholder} Type y to allow.` };
   // A connection's tool that sends, deletes or pays always asks: it can be answered by saying yes or no out loud.
   const byVoice = !!opts.always && !!opts.choices && !onboarding;
-  if (byVoice) opts = { ...opts, placeholder: `${opts.placeholder} You can also say "yes" to allow or "no" to cancel.` };
+  if (byVoice) opts = { ...opts, placeholder: `${opts.placeholder} ${missionInfo ? (missionInfo.spokenAt ? 'You can also say "yes" to allow or "no" to cancel.' : `You can also say "allow ${missionInfo.cls ?? 'it'}" to allow, or use the buttons.`) : 'You can also say "yes" to allow or "no" to cancel.'}` };
   to({ kind: 'ask', id, ...opts });
-  if (byVoice && config.replies === 'voice') speakLine('I need your okay before I do that. Say yes to allow it, or no to cancel.', 'concerned');
+  if (byVoice && config.replies === 'voice' && !(missionInfo && !missionInfo.spokenAt)) speakLine('I need your okay before I do that. Say yes to allow it, or no to cancel.', 'concerned');
   return new Promise((resolve) => {
     pending.set(id, resolve);
-    voiceAsks.add(id, (v) => { to({ kind: 'cancel_ask', id }); pending.delete(id); resolve(v); }, byVoice);
+    voiceAsks.add(id, (v) => { to({ kind: 'cancel_ask', id }); pending.delete(id); resolve(v); }, byVoice, missionInfo);
     // Another route finished first (e.g. the OAuth callback server): close the input bubble.
     signal?.addEventListener('abort', () => { pending.delete(id); voiceAsks.drop(id); to({ kind: 'cancel_ask', id }); resolve(null); }, { once: true });
   });

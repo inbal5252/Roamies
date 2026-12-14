@@ -90,6 +90,7 @@ const msg = 'gmail: send_message {"to":"a"}', del = 'drive: delete_file {"id":"1
   assert.equal(calls[0].opts.placeholder, `${msg} Allow message actions for the rest of this mission?`);
   assert.deepEqual(calls[0].opts.choices, ['Allow', "Don't allow"]);
   assert.equal(calls[0].opts.always, true);
+  assert.deepEqual(calls[0].opts.mission, { cls: 'message' }, 'the ask says which class it is for (voice answers need it)');
   assert.deepEqual(ap.granted('A'), ['message']);
   assert.equal(await ap.decide('A', { question: 'gmail: reply_to {}' }), true, 'same class, no new ask');
   assert.equal(calls.length, 1);

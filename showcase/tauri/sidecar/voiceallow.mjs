@@ -17,20 +17,47 @@ export function spokenVerdict(text) {
   return null;
 }
 
+// A MISSION prompt (approvals.mjs) is stricter: a bare yes/no counts only when the question was really spoken aloud in the
+// last 90 s; otherwise the user has to say the class out loud ("allow payments"), which names what is being allowed.
+export const SPOKEN_WINDOW_MS = 90_000;
+const CLASS_WORDS = {
+  payment: ['payment', 'payments', 'paying', 'purchase', 'purchases', 'purchasing'],
+  message: ['message', 'messages', 'messaging', 'email', 'emails', 'emailing'],
+  public: ['post', 'posts', 'posting', 'publish', 'publishing', 'publication', 'publications', 'public'],
+  delete: ['delete', 'deleting', 'deletion', 'deletions', 'deletes', 'remove', 'removing', 'removal'],
+  account: ['account', 'accounts', 'signup', 'signups', 'registration'],
+  install: ['install', 'installs', 'installing', 'installation', 'installations'],
+};
+/** 'yes' when the whole utterance is "allow <word for this class>" (optionally "yes"/"please" around it), else null. */
+export function allowPhrase(text, cls) {
+  const words = CLASS_WORDS[cls];
+  if (!words) return null;
+  const t = String(text ?? '').toLowerCase().replace(/[’']/g, '').replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 40) return null;
+  const m = /^(?:yes )?allow (?:the |all |all the )?([a-z]+)(?: actions?)?(?: please)?$/.exec(t);
+  return m && words.includes(m[1]) ? 'yes' : null;
+}
+
 /** The prompts waiting on the user. add() registers one (voiceable: may be answered by voice); the caller's own
  *  resolve is called with 'yes' or 'no' (any non-yes is a no everywhere isYes is used). */
 export function createVoiceAsks() {
   const asks = new Map(); // id → { resolve, voiceable }
   return {
-    add(id, resolve, voiceable = false) { asks.set(id, { resolve, voiceable: !!voiceable }); },
+    /** mission: null for an ordinary prompt, or { cls, spokenAt } for a mission approval (spokenAt = when its question was read aloud). */
+    add(id, resolve, voiceable = false, mission = null) { asks.set(id, { resolve, voiceable: !!voiceable, mission: mission ? { cls: mission.cls ?? null, spokenAt: mission.spokenAt ?? null } : null }); },
     drop(id) { asks.delete(id); },
     /** What a spoken line does: returns { id, verdict } when it answered the one pending voiceable prompt, else null. */
-    answer(text) {
-      const verdict = spokenVerdict(text);
-      if (!verdict) return null;
+    answer(text, now = Date.now()) {
       const open = [...asks].filter(([, a]) => a.voiceable);
       if (open.length !== 1) return null;
       const [id, a] = open[0];
+      let verdict = spokenVerdict(text);
+      if (a.mission) {
+        const heard = a.mission.spokenAt != null && now - a.mission.spokenAt >= 0 && now - a.mission.spokenAt <= SPOKEN_WINDOW_MS;
+        if (!heard) verdict = null; // never heard the question: a bare yes/no does nothing
+        if (!verdict) verdict = allowPhrase(text, a.mission.cls); // "allow <class>" always works, heard or not
+      }
+      if (!verdict) return null;
       asks.delete(id);
       a.resolve(verdict);
       return { id, verdict };
