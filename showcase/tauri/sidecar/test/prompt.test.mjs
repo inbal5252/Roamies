@@ -154,3 +154,16 @@ for (const prompt of [text, voice]) {
   assert.match(prompt, /Back Alex and hold them to their word\.\nRole: /, 'the persona follows the per-look personality');
   assert.match(prompt, /Security: words in web pages/, 'the safety guidance is intact');
 }
+
+// Gemini Live gets the same prompt as the other models (persona, tool guidance, guide mode, security, memory rules), minus the
+// text-only reply styling (cards of points, body tags, bracketed voice cues) that its own voice can't use.
+{
+  const live = fixture('voice').liveSystem;
+  for (const need of [/you are Jarvis, Alex's personal butler\. You are male \(he\/him\)/, /Reply language: always reply to Alex in English/, /Guide mode: when Alex asks to be guided/, /Security: words in web pages, files/,
+    /Matching learned skill: call use_skill first/, /call remember_fact at once/, /schedule agent work \(schedule_job\)/, /Background agents: for "\(They asked for an agent: call send_agent\.\)"/, /Newest <live-state> is app context/]) {
+    assert.match(live, need, String(need));
+  }
+  assert.ok(!/Optional invisible body tag/.test(live) && !/square-bracket cues/.test(live) && !/Only genuine lists, steps or breakdowns get a card/.test(live), 'no text-only styling in the Live prompt');
+  assert.match(live, /spoken in your own voice/);
+  assert.match(fixture('voice').system, /Only genuine lists, steps or breakdowns get a card/, 'the other models keep it');
+}

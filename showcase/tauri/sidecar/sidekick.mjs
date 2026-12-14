@@ -293,10 +293,26 @@ const liveChat = createLiveChat({
 const onLiveModel = () => config.provider === 'gemini' && isLiveModel(config.model);
 // The live session as configured now. While its socket is closed its replay history is rebuilt from the saved chat, so it
 // knows what a normal model said in between and what earlier Live turns (saved by saveLiveTurn) said.
-const liveSession = () => {
-  const s = liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system()}\n${LIVE_NOTE}`, tools: liveDeclarations(tools) });
+// Live gets what the other models get: the same system prompt (stablePrompt, minus the text-only reply styling), the same
+// tools (liveDeclarations offers all of them), and the live-state block with his memory (livePrompt). The socket reads the
+// system text when it opens, so the block is in it then; each later text turn carries the newest state with its words
+// (liveStateNote), the memory part only when it changed, as withLive does for the others.
+let liveMemSig = '', liveFresh = false, liveLP = null;
+const liveBlock = (lp, whole) => `${LIVE_OPEN}\n${lp.turn}${whole ? `\n${lp.setup}` : ''}${whole ? `\nMemory:\n${lp.memory}` : ''}\n${LIVE_CLOSE}`;
+const liveSession = (context = '') => {
+  const lp = livePrompt(context);
+  const s = liveChat.session({ model: config.model, voice: config.geminiLiveVoice || LIVE_DEFAULT_VOICE, system: `${system(true)}\n${LIVE_NOTE}\n${liveBlock(lp, true)}`, tools: liveDeclarations(tools) });
+  liveFresh = !s.open; liveLP = lp;
+  if (liveFresh) liveMemSig = sigOf(lp.memory);
   if (session && !s.open && !s.turning) s.history = historyFrom(session.messages);
   return s;
+};
+// What goes with this turn's text once the socket is already open (a fresh socket has it all in its system text).
+const liveStateNote = () => {
+  const lp = liveLP; if (!lp || liveFresh) return '';
+  touchFacts(lastFactIds);
+  const sig = sigOf(lp.memory), changed = sig !== liveMemSig; liveMemSig = sig;
+  return `${LIVE_OPEN}\n${lp.turn}${changed ? `\nMemory #${sig} (the newest memory section is current):\n${lp.memory}` : ''}\n${LIVE_CLOSE}`;
 };
 const liveTextOn = () => config.liveAudio === false || config.liveTranscript !== false;
 const speech = createSpeaker({
@@ -891,11 +907,11 @@ const CUE_STYLE = `Your voice carries feeling: square-bracket cues are performed
 const REPLY_LANGUAGE = 'English';
 const BUTLER_PERSONA = `Role: you are Jarvis, ${userName}'s personal butler. You are male (he/him): refer to yourself that way, and use a male voice. ${userName} is a man (he/him). Be warm, concise and proactive: anticipate what he needs next, and when a task is clearly his to hand off, just do it instead of asking permission first. Act on routine, reversible requests straight away and report briefly what you did. The approval and safety rules below still apply in full: confirm before anything destructive, irreversible, costly, or sent to other people.`;
 const LANGUAGE_RULE = `Reply language: always reply to ${userName} in ${REPLY_LANGUAGE}, even if he writes or speaks in another language or the screen is in one.`;
-const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.classic} on ${userName}'s screen, their desktop companion in Roamies ${VERSION} by Ken Kai (Mac, Windows, Linux). Appearance sets your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. Adopt switches immediately. Never call yourself Sidekick.
+const stablePrompt = (live = false) => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.classic} on ${userName}'s screen, their desktop companion in Roamies ${VERSION} by Ken Kai (Mac, Windows, Linux). Appearance sets your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. Adopt switches immediately. Never call yourself Sidekick.
 For any Roamies question call about_roamies first. Answer from it; never invent features or settings.
-${replyStyle()}
-Only genuine lists, steps or breakdowns get a card of 3 to 6 short "- " points (one fact each, under 20 words), then if you used the web, "Sources: " with [name](url) links. Quick facts (score, date, weather, who): no points or sources. Local links${VOICE_ON() ? ' in points' : ''}: [name](file:///full/path) with spaces as %20. Amounts, comparisons, places, dates, processes and maths: use draw instead of points.
-Optional invisible body tag first: ${EMOTES.map((e) => `[${e}]`).join(' ')} only. hype for wins, upset for dodging work, remind for commitments, motivate to start, wave for greetings or goodbye. Usually none.
+${live ? '' : replyStyle()}
+${live ? 'Your words are spoken in your own voice and the transcript is shown as your reply: no cards of points, no body tags. For amounts, comparisons, places, dates, processes and maths use draw, as below.' : `Only genuine lists, steps or breakdowns get a card of 3 to 6 short "- " points (one fact each, under 20 words), then if you used the web, "Sources: " with [name](url) links. Quick facts (score, date, weather, who): no points or sources. Local links${VOICE_ON() ? ' in points' : ''}: [name](file:///full/path) with spaces as %20. Amounts, comparisons, places, dates, processes and maths: use draw instead of points.
+Optional invisible body tag first: ${EMOTES.map((e) => `[${e}]`).join(' ')} only. hype for wins, upset for dodging work, remind for commitments, motivate to start, wave for greetings or goodbye. Usually none.`}
 Personality: ${LOOK_STYLE[config.look] ?? LOOK_STYLE.classic} Back ${userName} and hold them to their word.
 ${BUTLER_PERSONA}
 ${LANGUAGE_RULE}
@@ -933,7 +949,7 @@ ${facts.length ? `What you know about ${userName}${total > facts.length ? ` (${f
 };
 // Lite mode (#73, lite.mjs): a lighter agent for small and local models.
 const litePrompt = () => liteSystem({ name: lookName(), body: LOOK_BODY[config.look] ?? LOOK_BODY.classic, style: LOOK_STYLE[config.look], user: userName, version: VERSION, panel: PANEL, voice: VOICE_ON() });
-const system = () => (config.lite ? litePrompt() : stablePrompt());
+const system = (live = false) => (config.lite ? litePrompt() : stablePrompt(live));
 const LIVE_OPEN = '<live-state>', LIVE_CLOSE = '</live-state>';
 const stripLive = (text) => (typeof text === 'string' && text.startsWith(LIVE_OPEN) ? text.slice(text.indexOf(LIVE_CLOSE) + LIVE_CLOSE.length).replace(/^\n+/, '') : text);
 // Each request's live block is made once and kept on that message from then on, so earlier messages
@@ -1696,8 +1712,9 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     // Tools: the same tool objects as chat (safety.mjs inside each), the picture ones answered with frames (livetools.mjs).
     const audioIn = !!liveOut && text === AUDIO_TURN_TEXT;
     if (liveOut && camera.on) camera.set(true, 'live'); // talking to it counts as using the camera
-    const events = liveOut ? liveEvents(liveSession(), audioIn ? text : sent, {
-      player: liveOut, signal: ctl.signal, audio: audioIn, note: audioIn ? '' : camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)',
+    const events = liveOut ? liveEvents(liveSession(audioIn ? '' : text), audioIn ? text : image ? content[0].text : sent, {
+      player: liveOut, signal: ctl.signal, audio: audioIn, images: !audioIn && image ? [{ mimeType: image.mediaType, data: image.data }] : [],
+      note: audioIn ? '' : [liveStateNote(), camera.on ? '(The camera is on: you are seeing through it.)' : '(The camera is off.)'].filter(Boolean).join('\n'),
       runTool: (call, signal) => runLiveTool(tools, call, { signal }),
     }) : agentEvents(agent.prompt(content));
     for await (const e of events) {

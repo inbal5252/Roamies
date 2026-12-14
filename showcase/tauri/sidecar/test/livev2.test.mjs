@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { GeminiLive, LIVE_NOTE, createLiveChat, liveEvents, livePlayback } from '../geminilive.mjs';
-import { LIVE_TOOLS, liveDeclarations, runLiveTool, toGeminiSchema } from '../livetools.mjs';
+import { LIVE_EXCLUDED, LIVE_TOOLS, liveDeclarations, runLiveTool, toGeminiSchema } from '../livetools.mjs';
 import { createLiveMic, AUDIO_TURN_TEXT } from '../livemic.mjs';
 import { createCamera } from '../camera.mjs';
 import { createTools } from '../tools.mjs';
@@ -50,8 +50,8 @@ let cam;
   const decl = liveDeclarations(tools)[0].functionDeclarations;
   const names = decl.map((d) => d.name);
   assert.ok(names.includes('look') && names.includes('read_file') && names.includes('take_screenshot'));
-  for (const bad of ['write_file', 'run_command', 'act_in_app', 'window_control', 'schedule_job', 'install_skill']) assert.ok(!names.includes(bad), bad);
-  assert.ok(names.every((n) => LIVE_TOOLS.has(n)));
+  for (const good of ['write_file', 'run_command', 'draw', 'remember_fact']) assert.ok(names.includes(good), good);
+  assert.ok(names.every((n) => LIVE_TOOLS.has(n) || !LIVE_EXCLUDED.has(n)));
   const look = decl.find((d) => d.name === 'look');
   assert.equal(look.parameters, undefined, 'no arguments, no parameters');
   assert.equal(decl.find((d) => d.name === 'read_file').parameters.properties.path.type, 'STRING');
@@ -61,7 +61,7 @@ let cam;
   assert.equal(r.isError, true);
   assert.match(r.text, /Blocked for safety/);
   const w = await runLiveTool(tools, { id: '2', name: 'write_file', args: { path: '/tmp/x', content: 'y' } });
-  assert.equal(w.isError, true); assert.match(w.text, /no tool called/);
+  assert.equal(w.isError, true); assert.match(w.text, /switched off|Allow File Edits|home folder/i, 'write_file is offered, and refused by its own checks');
   const bad = await runLiveTool(tools, { id: '3', name: 'read_file', args: { path: 5 } });
   assert.equal(bad.isError, true);
   // look while the camera is off → a message; on → an image comes back as a frame, with a note instead of the bytes.
@@ -285,4 +285,15 @@ assert.match(LIVE_NOTE, /camera/);
   assert.match(side, /const liveMicOn = \(\) => MAC && /, 'mic mode is macOS only');
   assert.match(side, /runTool: \(call, signal\) => runLiveTool\(tools, call, \{ signal \}\)/, 'live tools run the chat tool objects');
 }
+// An attached area (circled/selected) goes in as a video frame before the words, with the state note on the turn only.
+{
+  const WS = mockWS({ script: (s, m) => { if (m.setup) s.server({ setupComplete: {} }); else if (m.clientContent) done(s); } });
+  const s = mk(WS, { tools: decls });
+  await collect(liveEvents(s, 'what is this', { images: [{ mimeType: 'image/png', data: 'QUJD' }], note: '<live-state>\nFront: Safari\n</live-state>' }));
+  const sent = WS.made[0].sent.slice(1);
+  assert.deepEqual(sent[0], { realtimeInput: { video: { mimeType: 'image/png', data: 'QUJD' } } });
+  assert.match(sent[1].clientContent.turns[0].parts[0].text, /^what is this\n<live-state>/);
+  s.close();
+}
+assert.match(LIVE_NOTE, /same tools as the other models/); assert.doesNotMatch(LIVE_NOTE, /you only have those|suggest another model/);
 console.log('livev2 ok');

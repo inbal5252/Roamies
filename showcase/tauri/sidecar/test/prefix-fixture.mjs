@@ -51,7 +51,7 @@ export function fixture(mode, local = false) {
   assert.match(history[0].content, /Memory #/);
   assert.match(repeat[2].content, /Front: .*Thanks/);
   assert.doesNotMatch(repeat[2].content, /Memory #/);
-  return { system: system(), definitions: definitions(), cold, repeated };
+  return { system: system(), liveSystem: system(true), definitions: definitions(), cold, repeated };
 }
 
 export const modes = ['text', 'voice', 'lite-text', 'lite-voice'];
