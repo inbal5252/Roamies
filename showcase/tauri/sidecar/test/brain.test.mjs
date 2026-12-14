@@ -23,6 +23,18 @@ assert.equal(sideThinking('huggingface', 'deepseek-ai/DeepSeek-V4.1-Flash', 'low
   await assert.rejects(oneShot({ provider: 'anthropic', model: 'claude-haiku-5-5', system: 's', text: 't', run: async () => { throw new Error('down'); } }), /down/, 'no second try on the same model');
 }
 
+// strong: the given model is used as it is (no cheaper summary model first), and a failure is not retried.
+{
+  const tried = [];
+  const run = async (o) => { tried.push(o.model); return '{}'; };
+  const r = await oneShot({ provider: 'anthropic', model: 'claude-opus-5-5', system: 's', text: 't', run, strong: true });
+  assert.deepEqual(tried, ['claude-opus-5-5']);
+  assert.equal(r.model, 'claude-opus-5-5');
+  const again = [];
+  await assert.rejects(oneShot({ provider: 'anthropic', model: 'claude-opus-5-5', system: 's', text: 't', strong: true, run: async (o) => { again.push(o.model); throw new Error('down'); } }), /down/);
+  assert.deepEqual(again, ['claude-opus-5-5'], 'one try only');
+}
+
 // The reply: JSON (fenced or not), facts redacted and checked, replaces only for ids that exist.
 {
   const reply = '```json\n{"summary": "Ken asked to tidy the Downloads folder and it was done.", "facts": [' +

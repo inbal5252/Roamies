@@ -48,12 +48,12 @@ async function once({ system, text, provider, model, cc, credsFor, cwd, signal, 
 
 /**
  * One tool-less turn: { system, text, provider, model (the current one), cc (Claude Code route or null),
- * credsFor(modelId), cwd, signal, chatThinking (the chat's level, null when off) }. Runs on the summary model, then once more on the current model if that fails.
+ * credsFor(modelId), cwd, signal, chatThinking (the chat's level, null when off) }. Runs on the summary model, then once more on the current model if that fails (o.strong: only on the given model).
  * Resolves { text, model }.
  */
 export async function oneShot(o) {
   const signal = AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
-  const first = summaryModelFor(o.provider, o.model);
+  const first = o.strong ? o.model : summaryModelFor(o.provider, o.model); // strong: the given model, no cheaper one first
   try {
     return { text: await (o.run ?? once)({ ...o, model: first, signal }), model: first };
   } catch (e) {
@@ -116,7 +116,7 @@ const redact = (t) => redactText(String(t), { secrets: (secrets ??= environmentS
 // Things redactText doesn't know (it catches keys and tokens): card-like digit runs and named secrets.
 const SECRETISH = /\b(?:\d[ -]?){12,19}\b|\b(?:password|passcode|passphrase|pin code|api key|secret key|access token|2fa code|one-time code)\b/i;
 
-function jsonOf(text) {
+export function jsonOf(text) {
   const raw = String(text ?? '').replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, '');
   const a = raw.indexOf('{'), b = raw.lastIndexOf('}');
   if (a < 0 || b < a) throw new Error('no JSON in the reply');
