@@ -85,7 +85,10 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 // 5. Wiring in sidekick.mjs: only the voice helper's transcript answers, and it is consumed; the load uses the migration.
 {
   const side = fs.readFileSync(new URL('../sidekick.mjs', import.meta.url), 'utf8');
-  assert.equal(side.split('voiceAsks.answer(').length - 1, 1, 'one caller of voiceAsks.answer');
+  // Two callers, both the user's own speech: the voice helper's transcript, and (mission approvals only) what Gemini Live heard from the mic.
+  assert.equal(side.split('voiceAsks.answer(').length - 1, 2, 'two callers of voiceAsks.answer');
+  assert.match(side, /function liveHeardHook\(heard\) \{[\s\S]*?if \(missions\.awaitingApproval\(\)\) voiceAsks\.answer\(h\);/, 'the Live caller answers only while a mission waits');
+  assert.match(side, /if \(liveOut\) liveHeardHook\(heardLive\);/, 'and only from the Live model\'s own heard text');
   assert.match(side, /m\.type === 'voice' && m\.text\?\.trim\(\)\) \{[\s\S]*?if \(!m\.area && voiceAsks\.answer\(m\.text\)\) return;\s*onSpoken/, 'inside the voice handler, before the text becomes a request');
   assert.match(side, /const byVoice = !!opts\.always && !!opts\.choices && !onboarding;/, 'only always-ask prompts are voiceable');
   assert.match(side, /Say yes to allow it, or no to cancel/, 'the spoken line says how to approve');

@@ -26,7 +26,7 @@ export const LIVE_PRIORITY = [
   // acting
   'act_in_app', 'window_control', 'pointer_drag', 'write_file', 'run_command', 'desktop_snapshot',
   // guide mode, agents and subagents, jobs, skills, connections
-  'guide_start', 'guide_wait', 'guide_stop', 'send_agent', 'tell_agent', 'answer_agent', 'stop_agent', 'agent_report',
+  'guide_start', 'guide_wait', 'guide_stop', 'send_agent', 'tell_agent', 'answer_agent', 'stop_agent', 'agent_report', 'start_mission', 'stop_mission', 'mission_status',
   'schedule_job', 'update_job', 'list_jobs', 'use_skill', 'install_skill', 'save_skill', 'forget_skill',
   'connection_tools', 'use_connection', 'add_connection', 'remove_connection',
   'about_roamies', 'pin_avatar', 'start_focus', 'stop_focus',

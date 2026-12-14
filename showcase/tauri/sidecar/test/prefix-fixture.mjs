@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import { resolveToolSchema } from '@kenkaiiii/gg-ai';
 import { z } from 'zod';
-import { createTools } from '../tools.mjs';
+import { createMissionTools, createTools } from '../tools.mjs';
 import { createAgents, holdAfterLaunch } from '../agents.mjs';
 import { createMcpTools } from '../mcp.mjs';
 import { leanTools } from '../lean.mjs';
@@ -27,7 +27,7 @@ const { tools } = createTools({ userName, workdir: '/Users/alex/Roamies', allowA
 const agents = createAgents({ root: '/fixture/Roamies', userName, config: {}, ui: noop });
 const MAC = process.platform === 'darwin', LINUX = process.platform === 'linux';
 runInNewContext(section('// The app\'s own manual', '// Background agents (agents.mjs)') + section('tools.push(...agents.tools)', '// Connections (mcp.mjs)') +
-  section('tools.push(...createMcpTools', '// The step trail:'), { tools, z, agents, createMcpTools, mcp: {}, ask: noop, isYes: noop, userName, checkMcpCall: noop,
+  section('tools.push(...createMcpTools', '// The step trail:'), { tools, z, agents, createMcpTools, createMissionTools, missions: {}, config: {}, crewNow: () => [], wsId: () => 'everyday', mcp: {}, ask: noop, isYes: noop, userName, checkMcpCall: noop,
   process: { platform: process.platform }, MAC, LINUX, HANDS_OK, holdAfterLaunch, leanTools });
 export { tools };
 

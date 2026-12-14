@@ -28,7 +28,7 @@ export function conversation(commitmentsText = blank) {
     ${section("const LIVE_OPEN =", 'const TZ =')}
     ({ withLive, livePrompt, front: s => frontNow = s, clear: () => liveBlocks.clear() })`, {
     config, createHash, isUserRequest, logLine: noop, pickFacts: () => [], listFacts: () => [], factsFor: () => [], wsId: () => 'everyday', wsNote: () => '', commitmentsText, doneTodayText: blank,
-    agents: { liveText: blank }, jobsText: blank, fmtWhen: String, skillIndex: blank, mcp: { liveText: blank },
+    agents: { liveText: blank }, missionLine: blank, jobsText: blank, fmtWhen: String, skillIndex: blank, mcp: { liveText: blank },
     liveLine: blank, live: null, lookLine: blank, session: null, nameOfLook: blank, inkLine: blank, focusLine: blank, crewLine: blank,
     userName: 'Alex', PANEL: 'the panel', VOICE_OK: true, voiceReady: () => true, HOTKEYS_OK: true, WAKE_OK: true,
     talkWords: () => 'Option', listenSecs: () => 8, keys: () => ({ write: true, summon: 'F2', list: 'F3', snap: 'F4' }),

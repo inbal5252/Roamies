@@ -45,7 +45,7 @@ import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge a
 import { EMOTES, EchoFilter, ReplyStream, ThinkFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
 import { createVoiceAsks } from './voiceallow.mjs';
-import { copyText, createTools, expand, fitImage, formatWindows, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
+import { copyText, createMissionTools, createTools, expand, fitImage, formatWindows, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor, LIMITS } from './draw.mjs';
 import { QUESTIONS, openNote, answerTurn, wantsSkip, endsChat, splitTurn, plain, stripNote, tourBeats, goalFrom, showcaseBeats } from './intro.mjs';
@@ -81,7 +81,10 @@ import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
-import { startTask, finishTask, setCurrentTask, logCurrent, taskStatus, sweepStale } from './taskhistory.mjs';
+import { startTask, finishTask, setCurrentTask, logCurrent, logEvent, taskStatus, sweepStale } from './taskhistory.mjs';
+import { createMissionApprovals } from './approvals.mjs';
+import { createOrchestrator } from './orchestrator.mjs';
+import { createMissions, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
 
 console.log = console.info = (...a) => console.error(...a);
@@ -777,6 +780,8 @@ const agents = createAgents({
   safety: { checkRead, checkWrite, checkOpen, checkLink }, log: (kind, data) => { logLine(kind, data); if (kind === 'agent_end') panel(); }, // a scheduled job's row shows how its run went
   config: {
     model: agentModel, subagent: (name) => { const s = config.subagents ? findSubagent(name, crewNow()) : null; return s ? { id: s.id, label: s.label, type: s.type, role: s.role, spec: s.spec.spec, slot: s.slot } : null; }, userWords: () => turnWords, openUrl: (u) => openUrl(u), creds: (m) => credsFor(m.provider, m.model), allowActions: () => !!config.allowActions, skipAllow: () => !!config.allowActions && !!config.skipAllow, image: () => turnImage,
+    // A mission agent's ask goes to the mission's approvals (one yes per action class); skipAllow never answers it for the user.
+    missionAsk: (a, q, s) => approvals.decide(a.mission.id, { ...q, skipAllow: !!config.allowActions && !!config.skipAllow }, s),
     open: (p) => (process.platform === 'win32' ? winOpen(p) : new Promise((r) => execFile(MAC ? 'open' : 'xdg-open', [p], () => r()))),
     reveal: async (p) => reveal(p),
     // Agents (and so scheduled jobs) use the same connections, with the same Always allow (#214).
@@ -787,7 +792,66 @@ const agents = createAgents({
     },
   },
 });
+// Mission mode (mission.mjs, orchestrator.mjs, approvals.mjs): one long objective planned and run on background agents.
+// Everything is built here and used only by start_mission, voice stop and the news desk; a failure in any of it is caught
+// and never reaches a normal chat turn.
+let missionAsks = 0; // prompts open right now (several mission agents can ask at once)
+// A mission's yes/no goes through the same prompt as every other "always ask" (showAsk: buttons, spoken, answerable by voice).
+async function missionAsk(opts, signal) {
+  missionAsks++; try { missions.setAwaiting(true); } catch { /* best effort */ }
+  try { const v = await ask(opts, signal); return v === true || (typeof v === 'string' && isYes(v)); }
+  finally { missionAsks--; try { missions.setAwaiting(missionAsks > 0); } catch { /* best effort */ } }
+}
+const approvals = createMissionApprovals({ ask: missionAsk });
+// The planner: the strongest model that can run right now (by costTier, as brain.mjs ranks them), on its own, never the cheaper summary model.
+const COST_RANK = { low: 0, medium: 1, high: 2 };
+function plannerRoute() {
+  const cands = [];
+  if (hybridActive()) for (const kind of ['code', 'agents']) { const h = parseSpec(config.heavy?.[kind]); if (h && crewSpec(h.provider, h.model)) cands.push({ provider: h.provider, model: h.model }); }
+  if (config.provider && config.model && crewSpec(config.provider, config.model)) cands.push({ provider: config.provider, model: config.model });
+  let best = null;
+  for (const c of cands) { const r = COST_RANK[getModel(c.model)?.costTier] ?? -1; if (!best || r > best.r) best = { ...c, r }; }
+  if (!best) throw new Error(`No AI model is ready to plan a mission. Check the Model page in ${PANEL}.`);
+  return best;
+}
+const orchestrator = createOrchestrator({
+  agents, userName,
+  crewFor: (id) => crewNow().find((s) => s.id === id) ?? null,
+  plan: async ({ system, text, signal }) => {
+    const r = plannerRoute();
+    const { text: out } = await oneShot({ system, text, signal, strong: true, provider: r.provider, model: r.model, cc: await claudeCodeRoute(r.provider), credsFor: (m) => credsFor(r.provider, m), cwd: WORKDIR, chatThinking: CHAT_THINKING });
+    return out;
+  },
+  // (no `log`: missions.mjs already writes every progress event to Task History, and the orchestrator sends each one to both)
+});
+function deliverMission(state) {
+  try {
+    if ([...signedIn.values()].some(Boolean)) enqueue(deliveryText(state, userName), { news: ['mission'] }); // the chat says it in character
+    else speakLine(`The mission ended (${state.status}). ${state.outcome?.summary ?? state.stopReason ?? ''}`.slice(0, 400), 'concerned');
+  } catch (e) { logLine('mission_deliver', { error: String(e?.message ?? e) }); }
+}
+const missions = createMissions({
+  orchestrator, approvals, startTask, logEvent, finishTask, deliver: deliverMission,
+  liveTokens: (id) => { let i = 0, o = 0; for (const a of agents.list()) if (a.mission?.id === id) { i += a.tokens?.in || 0; o += a.tokens?.out || 0; } return { in: i, out: o }; },
+});
+const missionLine = () => { try { const t = missions.liveText(); return t ? `- ${t}\n` : ''; } catch { return ''; } };
+// Voice: "stop the mission" (the whole utterance) stops it; anything else carries on as normal.
+function missionStopByVoice(text) {
+  try { if (isMissionStop(text) && missions.stop('voice')) { speakLine('Stopping the mission.', 'concerned'); return true; } } catch { /* fall through to the normal flow */ }
+  return false;
+}
+// Gemini Live: what the user said this turn, read after the turn (UNVERIFIED on a real Live session). A stop phrase stops;
+// while a mission is waiting for a yes, a plain yes/no answers it.
+function liveHeardHook(heard) {
+  try {
+    const h = String(heard ?? '').trim();
+    if (!h) return;
+    if (isMissionStop(h) && missions.stop('voice')) { say('Stopping the mission.', 'concerned'); return; }
+    if (missions.awaitingApproval()) voiceAsks.answer(h);
+  } catch { /* never breaks the turn */ }
+}
 tools.push(...agents.tools);
+tools.push(...createMissionTools({ missions, allowActions: () => !!config.allowActions, words: () => turnWords, crew: () => crewNow(), wsId: () => wsId(), userName }));
 // Connections (mcp.mjs): apps and services through their MCP servers, added only by asking the Roamie. Connected the
 // first time one is needed (or a moment after launch, when some are saved).
 const mcp = createMcp({ secrets, log: (kind, data) => logLine(kind, data) });
@@ -957,7 +1021,7 @@ const livePrompt = (context = '') => {
   lastFactIds = facts.map((f) => f.id);
   const open = commitmentsText(), done = doneTodayText(), working = agents.liveText(), scheduled = jobsText(fmtWhen), learned = skillIndex(), linked = mcp.liveText();
   const turn = `Live state (current as of this moment):
-${wsNote()}${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}`;
+${wsNote()}${missionLine()}${frontNow ? `${frontNow}\n` : ''}${liveLine(live)}${lookLine(session?.looks, config.look ?? 'classic', nameOfLook, userName)}${inkLine()}${focusLine()}${crewLine()}${linked ? `- Connections (connection_tools shows a server's tools, use_connection calls one):\n${linked}\n` : ''}- Editing files, running commands and controlling other apps: ${config.allowActions ? 'ALLOWED' : `switched OFF (tell the user to turn on "Allow File Edits & Commands" on the General page in ${PANEL} if they want it)`}.${config.allowActions && config.skipAllow ? ' Allow prompts are skipped: confirmations go ahead automatically, so be extra careful.' : ''}`;
   const setup = `${VOICE_OK ? `- Voice: ${!config.voice ? 'off' : voiceReady() ? `on; ${HOTKEYS_OK ? `${userName} holds ${talkWords()} to talk` : `${userName} presses the key they bound to ${BIND.talk} to start talking and again to send (a pause sends too)`}${config.autoListen ? (config.listenEvery ? `. Auto-listen is on for every reply: after each spoken reply the mic opens by itself for ${listenSecs()} seconds, so they can just keep talking` : '. Auto-listen is on: when your reply to a spoken question ends with a question, the mic opens by itself for their answer') : ''}${!WAKE_OK ? '. There is no wake word on this computer: to talk they use the talk keys' : ''}${WAKE_OK && config.wakeWord ? `. Wake word is on: ${userName} can also say "Hey ${wakeName(config)}" to start talking hands-free, and what they say right after it is the request (a request that still starts with "Hey ${wakeName(config)}" is them waking you, not calling you by another name: never correct it)${config.wakeName ? ` (they chose "${config.wakeName}" as the wake word; your own name is unchanged)` : ''}` : ''}` : `on, but the speech model isn't downloaded yet (${voiceModel.status === 'downloading' ? 'downloading now' : `the Listening page in ${PANEL}`})`}.` : ''}
 - Shortcuts: ${HOTKEYS_OK ? `${keys().write ? `type a question to you: a quick tap of ${writeWords()} (press both and let go), which opens a text field beside the cursor (Enter sends, Shift+Enter adds a line, Esc or another tap closes it)` : `the tap that opens a text field to type a question is turned off (the Ask button in ${PANEL} still opens it; the Shortcuts page there turns the tap back on)`}; show or hide you ${keyWords(keys().summon)}` : `on this Wayland desktop no app can have global shortcuts, so ${userName} binds keys to these commands in their desktop's keyboard settings: ${BIND.summon} (show or hide you), ${BIND.ask} (ask you), ${BIND.list} (the list), ${BIND.talk} (talk) and ${BIND.panel} (the panel)`}${SNAP_OK ? `; ask about an area ${keyWords(keys().snap)}` : ''}${CIRCLE_OK ? "; while holding the talk keys, moving the cursor round something circles it (no clicking; it snaps shut with a click when the circle closes, and loose lines don't count) and you'll see what they circled" : ''}${HOTKEYS_OK ? `; show the list ${keyWords(keys().list)}` : ''}.${HANDS_OK ? '' : ' Asking about an area, reading app windows, finding things on screen by their words and working other apps need the Roamies app, which isn\'t running here; draw there with x, y from a screenshot.'}`;
   const memory = `${open ? `Open commitments:\n${open}` : 'No open commitments.'}${done ? `\nDone today (ticked off on the list or by you; still shown struck through until midnight):\n${done}` : ''}
@@ -1610,13 +1674,20 @@ function endLive(why) {
 // The agents' news waits for a quiet moment (desk.tick): nothing running or queued, not listening, the last reply
 // typed out and said (reply_said, or 90 s), no field open, and none of that changing for 1.5 s.
 let voiceBusy = false, saidPending = false, saidCap = null;
+const deskGates = () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn });
 const desk = newsDesk({
-  gates: () => ({ busy, queued, barOpen: !!barAsk, voice: voiceBusy, saidPending, autoListen: !!autoTurn, asking: pending.size > 0, onboarding, intro: !!intro, loggingIn: !!loggingIn }),
+  gates: deskGates,
   news: () => agents.news(), markTold: (ids) => agents.markTold(ids), userName,
   enqueue: (text, ids) => enqueue(text, { news: ids }), say: (text, mood) => say(text, mood),
   signedIn: () => signedIn.size > 0 && [...signedIn.values()].some(Boolean),
 });
-const stir = desk.stir;
+// Mission milestones: fixed lines (no model call) said through a second desk, so they wait for the same quiet moment.
+// They are held while a Live conversation or a Gemini Live model is on (unverified how local speech mixes with Live audio); held lines are said afterwards.
+const missionDesk = newsDesk({
+  gates: deskGates, news: () => { try { return live.on || onLiveModel() ? [] : missions.news(); } catch { return []; } }, markTold: (ids) => missions.markTold(ids),
+  enqueue: () => {}, say: (text, mood) => speakLine(text, mood), signedIn: () => false, userName, textOf: (items) => items.map((i) => i.text).join(' '),
+});
+const stir = () => { desk.stir(); missionDesk.stir(); };
 // news: the agent ids this system turn passes on.
 const snoozeListenOn = () => VOICE_OK && !!config.voice && !!config.snoozeListen && voiceReady() && !intro;
 async function prompt(text, image = null, note = '', byVoice = false, news = null, listenAfter = false) {
@@ -1808,6 +1879,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
       else if (e.type === 'server_tool_result') { ui({ kind: 'agent', e: { type: 'tool_end', id: e.toolUseId ?? e.id, isError: false } }); activity.end(e.toolUseId ?? e.id, false); panel(); istate('toolEnd', e.toolUseId ?? e.id); }
       else if (e.type === 'error') throw e.error;
     }
+    if (liveOut) liveHeardHook(heardLive);
     doneWriting();
     if (hold != null) { hold += echo.flush(); release(); }
     { const t = echo.flush(); if (!launched) { reply.push(t); lastReply += t; } }
@@ -2679,6 +2751,8 @@ function onVoice(m) {
     // "Switch to research": answered here, without the model.
     if (!m.area && switchByVoice(m.text)) return;
     // A plain yes or no to a pending "always ask" prompt answers it, and is not sent on as a new request.
+    // "Stop the mission" (the whole utterance) stops a running mission. Esc and the menu's Stop never do.
+    if (!m.area && missionStopByVoice(m.text)) return;
     if (!m.area && voiceAsks.answer(m.text)) return;
     onSpoken(m.text.trim(), m.area);
   }
@@ -3463,12 +3537,14 @@ if (mcp.status().some((s) => s.enabled)) setTimeout(() => mcp.ready().then(() =>
 // News from background agents (done, couldn't finish, waiting for a yes): one system turn for all of it, only when
 // the chat is free and it has been quiet a moment. Ended before this launch: kept for their next message instead.
 setInterval(() => desk.tick(), 1000).unref?.();
+setInterval(() => { try { missionDesk.tick(); } catch { /* never breaks the app */ } }, 1000).unref?.();
 
 // Tasks left 'running' by a crash or a retry that never ran are closed as failed: once at launch (anything that began
 // before this launch), then hourly, sparing the task a queued retry is still waiting to run.
 const SIDECAR_LAUNCH = Date.now();
-const sweepTasks = (startedBefore) => { try { sweepStale({ startedBefore, skip: [retryNext?.info?.historyId].filter(Boolean) }).catch(() => {}); } catch { /* never break the caller */ } };
+const sweepTasks = (startedBefore) => { try { sweepStale({ startedBefore, skip: [retryNext?.info?.historyId, missions.currentTaskId()].filter(Boolean) }).catch(() => {}); } catch { /* never break the caller */ } };
 sweepTasks(SIDECAR_LAUNCH);
+Promise.resolve().then(() => missions.recover()).catch((e) => logLine('mission_recover', { error: String(e?.message ?? e) })); // a mission left running by a crash is marked stopped
 setInterval(() => sweepTasks(null), 3600_000).unref?.();
 
 // Pick up where we left off.

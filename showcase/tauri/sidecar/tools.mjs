@@ -17,6 +17,7 @@ import { FACT_CAP, addCommitment, addFact, factsFor, forgetFact, listFacts, getC
 import { snoozeTarget, snoozeUntil } from './snooze.mjs';
 import * as workspaces from './workspaces.mjs';
 import { logCurrent } from './taskhistory.mjs';
+import { teamWorthy } from './plan.mjs';
 import { addJob, getJob, jobsText, removeJob, updateJob } from './jobs.mjs';
 import { deleteSkill, fetchSkills, installSkill, listSkills, readSkill, readSkillFile, saveSkill, screenSkill, skillFiles } from './skills.mjs';
 
@@ -1468,4 +1469,49 @@ Clears on dismissal, window change or next drawing. keep: true adds to existing 
     return Array.isArray(b) && b.length === 4 && b.every(Number.isFinite) ? b : null;
   }
   return { tools, hands, whereNow, frontNow, frontBounds, coachShot, ink: inkEvents, nextTurn: () => ++turn };
+}
+
+// Mission tools (mission.mjs): start, stop and ask about the one long mission. They only call `missions`; nothing here plans or
+// launches agents. Refusals come back as the tool's text (not a throw) so the chat just tells the user why.
+// missions: the createMissions object; words(): what the user said this turn; crew(): the active crew; wsId(): the workspace id.
+export function createMissionTools({ missions, allowActions = () => false, words = () => '', crew = () => [], wsId = () => undefined, userName = 'the user' }) {
+  const short = (t, n = 70) => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+  return [
+    {
+      name: 'start_mission',
+      description: `Start a mission: one long multi-step job (research, build, check) run by a team of background agents, only when ${userName} asks for a mission or big hands-off work, never for a quick answer. objective: their goal in full. The launch is your whole reply.`,
+      parameters: z.object({ objective: z.string().min(8).max(2000) }),
+      execute: async ({ objective }) => {
+        try {
+          if (missions.current()) return `Not started: a mission is already running. ${userName} can say "stop the mission" first.`;
+          if (!allowActions()) return `Not started: missions need "Allow File Edits & Commands" switched on, and it is off. Tell ${userName} where to turn it on.`;
+          const said = String(words() ?? '').trim() || String(objective);
+          if (!teamWorthy(said, { crew: crew() })) return 'Not started: this looks small enough to do right now without a team of agents. Do it yourself or answer directly.';
+          const r = missions.start(String(objective), { workspaceId: wsId() });
+          if (r?.refused) return `Not started: ${r.refused}`;
+          return `Started: ${short(objective)}. Say 'stop the mission' any time. The launch is your whole reply: say that in one short sentence, write nothing more and call no other tools.`;
+        } catch (e) { return `Not started: ${String(e?.message ?? e)}`; }
+      },
+    },
+    {
+      name: 'stop_mission', description: 'Stop the running mission. What it made so far stays in its folders.',
+      parameters: z.object({}),
+      execute: async () => { try { return missions.stop('you') ? 'Stopping the mission.' : 'No mission is running.'; } catch (e) { return `Could not stop the mission: ${String(e?.message ?? e)}`; } },
+    },
+    {
+      name: 'mission_status', description: 'How the running mission is going.',
+      parameters: z.object({}),
+      execute: async () => {
+        try {
+          const m = missions.current();
+          if (!m) return 'No mission is running.';
+          const n = m.steps?.total ?? 0, mins = Math.max(0, Math.round((Date.now() - (m.startedAt ?? Date.now())) / 60_000));
+          const steps = n ? `${m.steps.done ?? 0} of ${n} steps are done` : 'it is still planning';
+          const ok = (m.approvals ?? []).length ? ` Allowed so far: ${m.approvals.join(', ')}.` : ' Nothing has needed a yes yet.';
+          const tok = (m.tokens?.in ?? 0) + (m.tokens?.out ?? 0);
+          return `The mission "${short(m.objective, 60)}" is ${m.status}: ${steps}, running for ${mins} minute${mins === 1 ? '' : 's'}${tok ? `, about ${tok.toLocaleString('en-US')} tokens` : ''}.${ok}`;
+        } catch (e) { return `Could not read the mission: ${String(e?.message ?? e)}`; }
+      },
+    },
+  ];
 }
