@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-taskhistory-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.ROAMIES_DATA_DIR;
+process.env.FAKE_SECRET_TOKEN = 'abcdef123456XYZ';
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
 const T = await import('../taskhistory.mjs');
 const { dataPaths } = await import('../datadir.mjs');
@@ -109,5 +110,29 @@ const allText = () => fs.readdirSync(tasksDir).map((f) => fs.readFileSync(path.j
   assert.equal((await T.getTask(id)).events[0].type, 'file');
   T.logCurrent('bogus', {}); // bad type: still silent
   T.setCurrentTask(null);
+}
+// 9. environment secret values never reach the disk (args, results, errors), and a Live tool call isn't logged by livetools itself
+{
+  const SECRET = process.env.FAKE_SECRET_TOKEN;
+  const id = T.startTask({ instruction: `use ${SECRET}` });
+  T.setCurrentTask(id);
+  await T.logEvent(id, { type: 'step', data: { name: 'x', args: { q: `find ${SECRET} now` } } });
+  await T.logEvent(id, { type: 'result', data: { result: `got ${SECRET}` } });
+  const { runLiveTool } = await import('../livetools.mjs');
+  const tool = { name: 'echo', parameters: { parse: (a) => a }, execute: async (a) => { throw new Error(`failed with ${a.q}`); } };
+  const r = await runLiveTool([tool], { id: 'c1', name: 'echo', args: { q: SECRET } });
+  assert.equal(r.isError, true); assert.ok(!r.text.includes(SECRET));
+  await T.finishTask(id, { status: 'done', result: SECRET });
+  const t = await T.getTask(id);
+  T.setCurrentTask(null);
+  assert.equal(t.events.length, 2, 'runLiveTool leaves logging to the chat loop (no duplicate, no raw args)');
+  assert.ok(!allText().includes(SECRET), 'a secret from the environment is on disk');
+}
+// 10. a stalled turn is recorded as failed even though the stall aborts the controller
+{
+  assert.equal(T.taskStatus({ aborted: true, stalled: true }), 'failed');
+  assert.equal(T.taskStatus({ aborted: true }), 'stopped');
+  assert.equal(T.taskStatus({ lastFailed: true }), 'failed');
+  assert.equal(T.taskStatus({}), 'done');
 }
 console.log('taskhistory tests: passed');

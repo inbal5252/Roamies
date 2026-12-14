@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { dataPaths } from './datadir.mjs';
 import { redact, redactKeys } from './diagnostics.mjs';
+import { environmentSecrets, redactValue } from '@kenkaiiii/gg-ai';
 
 const DIR = path.join(dataPaths().dir, 'tasks');
 const KEEP = 200, MAX_STR = 2000, MAX_INSTRUCTION = 1000;
@@ -20,6 +21,7 @@ let lastTs = 0, current = null;
 const scrub = (s, max) => {
   let t = String(s).replace(/\bAIza[0-9A-Za-z_-]{20,}/g, '<key>').replace(/\bsk-[A-Za-z0-9_-]{20,}/g, '<key>').replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer <token>');
   t = redact(redactKeys(t));
+  try { t = redactValue(t, { secrets: environmentSecrets(process.env) }); } catch { /* the pattern redaction above stands */ }
   return t.length > max ? t.slice(0, max) : t;
 };
 function clean(v, depth = 0) {
@@ -44,6 +46,9 @@ async function prune() {
     known.delete(n.slice(0, -6)); chains.delete(n.slice(0, -6));
   }
 }
+
+/** The status a finished turn is recorded with. A stall aborts the turn's controller, so `stalled` is checked before `aborted`. */
+export const taskStatus = ({ aborted, stalled, lastFailed } = {}) => (stalled ? 'failed' : aborted ? 'stopped' : lastFailed ? 'failed' : 'done');
 
 export function startTask({ instruction, workspaceId = 'everyday', source = 'chat' } = {}) {
   lastTs = Math.max(Date.now(), lastTs + 1);

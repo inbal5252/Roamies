@@ -81,7 +81,7 @@ import { lookLine, lookSeen } from './looknote.mjs';
 import { leanTools } from './lean.mjs';
 import { createUsageLog } from './usage.mjs';
 import { z } from 'zod';
-import { startTask, finishTask, setCurrentTask, logCurrent } from './taskhistory.mjs';
+import { startTask, finishTask, setCurrentTask, logCurrent, taskStatus } from './taskhistory.mjs';
 import * as workspaces from './workspaces.mjs';
 
 console.log = console.info = (...a) => console.error(...a);
@@ -1855,7 +1855,7 @@ async function prompt(text, image = null, note = '', byVoice = false, news = nul
     }
   } finally {
     watch?.stop();
-    if (historyId) { const id = historyId; historyId = null; setCurrentTask(null); finishTask(id, { status: controller.signal.aborted ? 'stopped' : (stalled || lastFailed) ? 'failed' : 'done', result: lastReply }).catch(() => {}); }
+    if (historyId) { const id = historyId; historyId = null; setCurrentTask(null); finishTask(id, { status: taskStatus({ aborted: controller.signal.aborted, stalled, lastFailed }), result: lastReply }).catch(() => {}); }
     busy = false; turnVoice = null; turnImage = null;
     istate('thinking', false);
     if (controller.signal.aborted) holdWake(false); // stopped: let go of the wake hold now, not when the reply would have ended
