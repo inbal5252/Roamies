@@ -31,6 +31,16 @@ fn errors_languages_and_mics_pass_through_renamed() {
 }
 
 #[test]
+fn pcm_chunks_and_cancelled_takes_reach_the_sidecar() {
+    let m = for_sidecar(&json!({ "type": "pcm", "data": "AAAA" })).unwrap();
+    assert_eq!(m, json!({ "type": "voice_pcm", "data": "AAAA" }));
+    let m = for_sidecar(&json!({ "type": "pcm_end", "spoke": true })).unwrap();
+    assert_eq!(m, json!({ "type": "voice_pcm_end", "spoke": true }));
+    let m = for_sidecar(&json!({ "type": "state", "state": "idle", "cancelled": true })).unwrap();
+    assert_eq!(m, json!({ "type": "voice_state", "state": "idle", "mode": null, "cancelled": true }));
+}
+
+#[test]
 fn overlay_only_and_unknown_messages_stay_off_the_sidecar() {
     for t in ["partial", "level", "nonsense"] {
         assert_eq!(for_sidecar(&json!({ "type": t, "text": "hi" })), None, "{t}");

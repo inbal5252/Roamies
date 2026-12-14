@@ -317,7 +317,11 @@ fn for_sidecar(msg: &Value) -> Option<Value> {
     };
     match msg.get("type").and_then(Value::as_str) {
         // mode: what started a take ("hold", "handsfree", "wake"); the wake word starts a live conversation (live.mjs).
-        Some("state") => Some(json!({ "type": "voice_state", "state": msg.get("state"), "mode": msg.get("mode") })),
+        // cancelled: the take was dropped (Esc), so audio streamed for it is thrown away.
+        Some("state") => Some(json!({ "type": "voice_state", "state": msg.get("state"), "mode": msg.get("mode"), "cancelled": msg.get("cancelled") })),
+        // Gemini Live mic mode (macOS helper, `pcm` command): the take's audio as base64 16 kHz 16-bit mono PCM, then its end.
+        Some("pcm") => Some(json!({ "type": "voice_pcm", "data": msg.get("data") })),
+        Some("pcm_end") => Some(json!({ "type": "voice_pcm_end", "spoke": msg.get("spoke") })),
         // area: the part of the screen marked with the pen while talking (a PNG, its rect and the strokes).
         Some("final") => Some(json!({ "type": "voice", "text": msg.get("text"), "area": msg.get("area"), "ms": msg.get("ms"), "via": msg.get("via") })),
         Some("error") => renamed("voice_error"),

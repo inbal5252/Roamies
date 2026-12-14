@@ -271,4 +271,18 @@ assert.match(LIVE_NOTE, /camera/);
   assert.equal(a, b); assert.deepEqual(a.tools, decls); assert.equal(a.system, 'b');
   chat.sync(); chat.close();
 }
+// Wiring across the native bridge (cannot be compiled here): the helper's PCM lines reach the sidecar, and the sidecar can switch the mode.
+{
+  const fs = await import('node:fs'), at = (f) => fs.readFileSync(new URL(f, import.meta.url), 'utf8');
+  const rust = at('../../src-tauri/src/voice.rs') + at('../../src-tauri/src/main.rs'), swift = at('../../src-tauri/voice/main.swift'), side = at('../sidekick.mjs');
+  assert.match(rust, /Some\("pcm"\) => Some\(json!\(\{ "type": "voice_pcm"/);
+  assert.match(rust, /Some\("pcm_end"\)[\s\S]*voice_pcm_end/);
+  assert.match(rust, /Some\("voice_pcm_mode"\) => to_voice\(app, &json!\(\{ "cmd": "pcm"/);
+  assert.match(swift, /case "pcm": if let on/); assert.match(swift, /emit\(\["type": "pcm", "data": b64\]\)/); assert.match(swift, /"type": "pcm_end"/);
+  assert.match(swift, /mine = PcmRecognizer\(cb\)/);
+  assert.match(side, /m\.type === 'voice_pcm'\) return liveMic\.chunk/);
+  assert.match(side, /send\(\{ type: 'voice_pcm_mode', on \}\)/);
+  assert.match(side, /const liveMicOn = \(\) => MAC && /, 'mic mode is macOS only');
+  assert.match(side, /runTool: \(call, signal\) => runLiveTool\(tools, call, \{ signal \}\)/, 'live tools run the chat tool objects');
+}
 console.log('livev2 ok');
