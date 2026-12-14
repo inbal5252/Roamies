@@ -219,9 +219,9 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
         if (ORCH.reworkRounds < 1 || st.attempts >= ORCH.attemptsPerStep) { problems.push(`${step.title}: review ${v.verdict}: ${v.notes} (no attempts left to fix it)`); return; }
         emit({ type: 'rework', id: step.id });
         st.attempts++;
-        const makerId = st.agentIds[st.makerIndex ?? 0] ?? st.agentIds[0];
+        const makerId = st.makerId ?? st.agentIds[0];
         let end;
-        try { end = await waitFor(await launchAgent(reworkArgs(step.agent, { continue: makerId, mission: mission(step.id), title: step.title, brief: `A reviewer found problems with your work. Fix them, then finish again with an updated report.\n\nProblems found:\n${v.notes}` }), step.id)); } catch (e) {
+        try { const ra = await launchAgent(reworkArgs(step.agent, { continue: makerId, mission: mission(step.id), title: step.title, brief: `A reviewer found problems with your work. Fix them, then finish again with an updated report.\n\nProblems found:\n${v.notes}` }), step.id); end = await waitFor(ra); if (end.state === 'done' && end.result) st.makerId = ra.id; } catch (e) {
           if (e instanceof Abort) throw e;
           problems.push(`${step.title}: review ${v.verdict}: ${v.notes} (the fix could not start: ${e instanceof LaunchCap ? `launch limit ${maxLaunches} reached` : clip(e?.message ?? e, 100)})`);
           return;
@@ -252,9 +252,9 @@ export function createOrchestrator({ agents, crewFor = () => null, plan, log = (
           let end;
           try {
             const a = await launchAgent(startArgs(step.agent, { title: step.title, brief: ctx.brief, inputs: ctx.inputs, returns: step.returns, mission: mission(step.id) }), step.id);
-            st.makerIndex ??= st.agentIds.indexOf(a.id);
             announce();
             end = await waitFor(a);
+            if (end.state === 'done' && end.result) st.makerId = a.id; // the latest agent that handed back a result: the one a rework continues
           } catch (e) {
             if (e instanceof Abort) { st.status = 'stopped'; return; }
             if (e instanceof LaunchCap) {

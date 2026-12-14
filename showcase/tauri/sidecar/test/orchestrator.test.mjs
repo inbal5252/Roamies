@@ -214,6 +214,20 @@ for (const [name, bad] of [['garbage', 'not json at all'], ['unknown agent', P([
   assert.equal(out.status, 'done'); assert.equal(out.steps.s1.attempts, 2); assert.equal(ag.starts[1].brief, ag.starts[0].brief, 'same brief'); assert.equal(pl.calls.length, 1, 'no planner call for a plain retry');
   assert.deepEqual(events.filter((e) => e.type === 'retry').map((e) => e.how), ['same']);
 }
+// Review finding 5: attempt 1 crashes, the retry succeeds, the Reviewer says FAIL: the rework continues the agent that
+// produced the good result (the retry), not the crashed first one.
+{
+  let makers = 0, reviews = 0;
+  const ag = fakeAgents({ auto: (args, a) => (args.subagent === 'reviewer' ? { result: res('c', ++reviews === 1 ? 'VERDICT: FAIL\nfix it' : 'VERDICT: PASS') } : ++makers === 1 ? { state: 'failed', reason: 'It crashed (1)' } : happy(args, a)) });
+  const out = await mk(ag, planner(P([{ id: 's1' }]))).run(OBJ, RUN);
+  const rework = ag.starts.find((s) => s.continue);
+  assert.ok(rework, 'a rework was started');
+  const maker2 = ag.starts[1];
+  assert.equal(maker2.subagent, 'builder'); assert.notEqual(maker2.agentId, ag.starts[0].agentId);
+  assert.equal(rework.continue, maker2.agentId, 'continues the maker whose result was reviewed, not the crashed first attempt');
+  assert.equal(out.status, 'done');
+}
+
 // The planner cap: a rewrite is refused once the budget is spent; the step is given up honestly.
 {
   const ag = fakeAgents({ auto: () => ({ state: 'failed', reason: 'Ended without a result' }) });
