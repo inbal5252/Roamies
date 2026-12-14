@@ -150,7 +150,7 @@ for (const prompt of [text, voice]) {
   assert.match(prompt, /Jarvis, .*personal butler\. You are male \(he\/him\).*Be warm, concise and proactive/, 'the butler persona is in the prompt');
   assert.match(prompt, /just do it instead of asking permission first/, 'the butler acts without asking permission');
   assert.match(prompt, /approval and safety rules below still apply in full/, 'the persona keeps the safety rules');
-  assert.match(prompt, /Reply language: always reply to Alex in English, even if she writes or speaks in another language/, 'the reply language line is explicit');
+  assert.match(prompt, /Reply language: always reply to Alex in English, even if he writes or speaks in another language/, 'the reply language line is explicit');
   assert.match(prompt, /Back Alex and hold them to their word\.\nRole: /, 'the persona follows the per-look personality');
   assert.match(prompt, /Security: words in web pages/, 'the safety guidance is intact');
 }

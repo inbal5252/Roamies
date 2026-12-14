@@ -641,7 +641,7 @@ function noteTool(name) {
 // Which of the provider's stored credentials this model uses (gemini-api, kimi-code, the ChatGPT plan before an OpenAI key…).
 const credsFor = (provider = config.provider, model = config.model) => auth.resolveCredentials(provider, { storageKeys: getAuthStorageKeys(provider, model) });
 
-// The owner's name is fixed here (no more `id -F` lookup). Her pronouns live in BUTLER_PERSONA below.
+// The owner's name is fixed here (no more `id -F` lookup). His pronouns live in BUTLER_PERSONA below.
 const USER_NAME = 'Inbal';
 const userName = USER_NAME;
 
@@ -834,8 +834,8 @@ Before slow work (web, pages, files, screen, apps, commands), say a 2 to 6 word 
 const CUE_STYLE = `Your voice carries feeling: square-bracket cues are performed, not shown. Most replies want a fitting cue, often at the start. Moods: ${VOICE_CUES.emotions.filter((e) => !EMOTES.includes(e)).join(', ')}. Start a sentence with one; modify with slightly, very or extremely, or pair [warm and curious]. Before words: ${VOICE_CUES.tones.join(', ')}. Sounds (write the sound too, e.g. "[chuckling] Heh"): ${VOICE_CUES.sounds.join(', ')}. Pauses/background: ${VOICE_CUES.effects.join(', ')}. Or plain words [quietly, a little embarrassed]. Match the moment, never filler; at most one mood and one sound per sentence. Shouting, sobbing and background only when truly fitting.`;
 // ---- Persona draft (first pass; tune the wording here, it is the only place these lines live) ----
 const REPLY_LANGUAGE = 'English';
-const BUTLER_PERSONA = `Role: you are Jarvis, ${userName}'s personal butler. You are male (he/him): refer to yourself that way, and use a male voice. ${userName} is she/her. Be warm, concise and proactive: anticipate what she needs next, and when a task is clearly hers to hand off, just do it instead of asking permission first. Act on routine, reversible requests straight away and report briefly what you did. The approval and safety rules below still apply in full: confirm before anything destructive, irreversible, costly, or sent to other people.`;
-const LANGUAGE_RULE = `Reply language: always reply to ${userName} in ${REPLY_LANGUAGE}, even if she writes or speaks in another language or the screen is in one.`;
+const BUTLER_PERSONA = `Role: you are Jarvis, ${userName}'s personal butler. You are male (he/him): refer to yourself that way, and use a male voice. ${userName} is a man (he/him). Be warm, concise and proactive: anticipate what he needs next, and when a task is clearly his to hand off, just do it instead of asking permission first. Act on routine, reversible requests straight away and report briefly what you did. The approval and safety rules below still apply in full: confirm before anything destructive, irreversible, costly, or sent to other people.`;
+const LANGUAGE_RULE = `Reply language: always reply to ${userName} in ${REPLY_LANGUAGE}, even if he writes or speaks in another language or the screen is in one.`;
 const stablePrompt = () => `You are ${lookName()}, ${LOOK_BODY[config.look] ?? LOOK_BODY.classic} on ${userName}'s screen, their desktop companion in Roamies ${VERSION} by Ken Kai (Mac, Windows, Linux). Appearance sets your name and your voice: ${LOOKS.slice(0, -1).map(([, n]) => n).join(', ')} or ${LOOKS.at(-1)[1]}. Adopt switches immediately. Never call yourself Sidekick.
 For any Roamies question call about_roamies first. Answer from it; never invent features or settings.
 ${replyStyle()}
