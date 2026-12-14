@@ -69,18 +69,26 @@ export function onChange(fn) { listeners.add(fn); return () => listeners.delete(
 
 // "switch to research", "go to coding mode", "research workspace please", "back to everyday", "work on projects mode".
 // The whole utterance has to be the command, so "I need to research a topic" and "switch to Safari" never match.
-const TARGET = [...new Set(BUILT_IN.flatMap((w) => [w.id, norm(w.name), ...w.aliases]))].sort((a, b) => b.length - a.length).join('|');
+const alt = (list) => [...new Set(list)].sort((x, y) => y.length - x.length).join('|');
+// Ids, display names and multi-word aliases ("project management") may stand alone. A one-word alias ("code", "general",
+// "normal", "project") is also an everyday word ("switch to code" opens VS Code, "go to general" is a Slack channel), so it
+// only counts with "mode", "workspace" or "context" after it.
+const BARE = alt(BUILT_IN.flatMap((w) => [w.id, norm(w.name), ...w.aliases.filter((x) => x.includes(' '))]));
+const WEAK = alt(BUILT_IN.flatMap((w) => w.aliases.filter((x) => !x.includes(' '))));
+const ALL = alt([BARE, WEAK].filter(Boolean).flatMap((x) => x.split('|')));
+const SUFFIX = '(?: workspace| mode| context)';
 const TAIL = '(?: please| now)?';
+const target = `(?:(${BARE})${SUFFIX}?|(${WEAK})${SUFFIX})`;
 const PATTERNS = [
-  new RegExp(`^(?:please )?(?:switch|change|go|move|jump|get)(?: me)?(?: back)?(?: over)? to (?:the )?(${TARGET})(?: workspace| mode| context)?${TAIL}$`),
-  new RegExp(`^(?:please )?(?:go )?back to (?:the )?(${TARGET})(?: workspace| mode| context)?${TAIL}$`),
-  new RegExp(`^(?:please )?(?:let s |lets )?(?:work on|work in|use|open|enter|start) (?:the )?(${TARGET}) (?:workspace|mode|context)${TAIL}$`),
-  new RegExp(`^(?:the )?(${TARGET}) (?:workspace|mode|context)${TAIL}$`),
+  new RegExp(`^(?:please )?(?:switch|change|go|move|jump|get)(?: me)?(?: back)?(?: over)? to (?:the )?${target}${TAIL}$`),
+  new RegExp(`^(?:please )?(?:go )?back to (?:the )?${target}${TAIL}$`),
+  new RegExp(`^(?:please )?(?:let s |lets )?(?:work on|work in|use|open|enter|start) (?:the )?(${ALL})${SUFFIX}${TAIL}$`),
+  new RegExp(`^(?:the )?(${ALL})${SUFFIX}${TAIL}$`),
 ];
 export function matchSwitch(utterance) {
   if (typeof utterance !== 'string') return null;
   const u = norm(utterance.replace(/'/g, ' '));
   if (!u) return null;
-  for (const re of PATTERNS) { const m = re.exec(u); if (m) return find(m[1])?.id ?? null; }
+  for (const re of PATTERNS) { const m = re.exec(u); if (m) return find(m[1] ?? m[2])?.id ?? null; }
   return null;
 }

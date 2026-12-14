@@ -126,9 +126,9 @@ assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, 'workspaces.json'), 'utf
 
 // 6) Spoken switching.
 {
-  const yes = { 'switch to research': 'research', 'Switch to coding.': 'coding', 'go to coding mode': 'coding', 'research workspace please': 'research', 'back to everyday': 'everyday', 'work on projects mode': 'projects', 'Please switch to the projects workspace': 'projects', 'change to everyday mode': 'everyday', 'go back to research': 'research', 'switch to project management': 'projects', 'coding mode': 'coding' };
+  const yes = { 'switch to research': 'research', 'Switch to coding.': 'coding', 'go to coding mode': 'coding', 'research workspace please': 'research', 'back to everyday': 'everyday', 'work on projects mode': 'projects', 'Please switch to the projects workspace': 'projects', 'change to everyday mode': 'everyday', 'go back to research': 'research', 'switch to project management': 'projects', 'coding mode': 'coding', 'switch to code mode': 'coding', 'go to research': 'research', 'everyday mode': 'everyday', 'switch to general workspace': 'everyday', 'go back to normal mode': 'everyday' };
   for (const [u, id] of Object.entries(yes)) assert.equal(W.matchSwitch(u), id, u);
-  const no = ['I need to research a topic', 'switch to Safari', 'switch to the next tab', 'research the best coding laptops', 'go to the store', 'what is a workspace', 'I am coding a game', 'back to the drawing board', 'switch to research and tell me about bees', 'open the projects folder', '', undefined, 42];
+  const no = ['I need to research a topic', 'switch to Safari', 'switch to the next tab', 'research the best coding laptops', 'go to the store', 'what is a workspace', 'I am coding a game', 'back to the drawing board', 'switch to research and tell me about bees', 'open the projects folder', 'switch to code', 'switch to general', 'go back to normal', 'go to project', 'go to general', 'back to normal', ''  , undefined, 42];
   for (const u of no) assert.equal(W.matchSwitch(u), null, String(u));
 }
 
