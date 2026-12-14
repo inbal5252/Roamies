@@ -7,7 +7,7 @@ process.env.TZ = 'America/New_York';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'roamies-mission-test-'));
 process.env.HOME = TMP; process.env.USERPROFILE = TMP; delete process.env.ROAMIES_DATA_DIR;
 process.on('exit', () => fs.rmSync(TMP, { recursive: true, force: true }));
-const { MISSION, isMissionStop, createMissions, deliveryText } = await import('../mission.mjs');
+const { MISSION, isMissionStop, createMissions, createTokenCarry, deliveryText } = await import('../mission.mjs');
 const S = await import('../store.mjs');
 
 const tick = () => new Promise((r) => setImmediate(r));
@@ -435,6 +435,49 @@ for (const t of ["don't stop the mission yet", 'do not stop the mission', 'shoul
   assert.equal(r.events.length, eventsBefore, 'nothing logged to mission 2\'s task');
   r.runs[1].onProgress(planned(2)); await tick();
   assert.equal(r.m.current().steps.total, 2, 'mission 2\'s own events still work');
+}
+
+// ---- review finding 7: mission tokens never go down when a continued (reworked) agent's counter restarts
+{
+  const total = createTokenCarry();
+  assert.deepEqual(total([]), { in: 0, out: 0 });
+  assert.deepEqual(total([{ id: 'a1', in: 100, out: 40 }]), { in: 100, out: 40 });
+  assert.deepEqual(total([{ id: 'a1', in: 150, out: 60 }, { id: 'a2', in: 10, out: 5 }]), { in: 160, out: 65 });
+  // a1 is continued for a rework: its counter restarts at 0 and grows again
+  assert.deepEqual(total([{ id: 'a1', in: 0, out: 0 }, { id: 'a2', in: 10, out: 5 }]), { in: 160, out: 65 }, 'no drop at the reset');
+  assert.deepEqual(total([{ id: 'a1', in: 30, out: 12 }, { id: 'a2', in: 10, out: 5 }]), { in: 190, out: 77 }, 'counts on top of the carry');
+  // a second reset, and an agent that disappears from the list keeps counting
+  assert.deepEqual(total([{ id: 'a1', in: 5, out: 1 }, { id: 'a2', in: 10, out: 5 }]), { in: 195, out: 78 }, 'second reset adds the previous reading');
+  assert.deepEqual(total([{ id: 'a1', in: 6, out: 2 }]), { in: 196, out: 79 }, 'a vanished agent is kept at its last reading');
+  // each field on its own; junk is ignored
+  const t2 = createTokenCarry();
+  t2([{ id: 'x', in: 50, out: 10 }]);
+  assert.deepEqual(t2([{ id: 'x', in: 60, out: 0 }, { id: '', in: 9, out: 9 }, null]), { in: 60, out: 10 });
+  let prev = 0; const t3 = createTokenCarry();
+  for (const v of [5, 9, 2, 3, 0, 4, 8]) { const x = t3([{ id: 'r', in: v, out: v }]); assert.ok(x.in >= prev, 'monotonic'); prev = x.in; }
+}
+
+// ---- A: starting a mission records its own task but never changes the chat's current task
+{
+  const TH = await import('../taskhistory.mjs');
+  TH.setCurrentTask('t-chat-turn');
+  const m = createMissions({ orchestrator: { run: () => new Promise(() => {}) }, approvals: { begin() {}, end() {}, granted: () => [] }, startTask: TH.startTask,
+    store: { read: () => null, write() {} }, saveMission: async () => {}, loadMissions: async () => [], setTimer: () => 0, clearTimer() {}, delay: () => 0, clearDelay() {} });
+  const st = m.start(OBJ);
+  assert.ok(st.taskId && st.taskId !== 't-chat-turn');
+  assert.equal(TH.currentTask(), 't-chat-turn', 'the chat turn keeps its own task');
+  m.stop('you');
+  assert.equal(TH.currentTask(), 't-chat-turn');
+  TH.setCurrentTask(null);
+}
+// ---- B: with no mission running, every hook the sidekick wires in is a no-op
+{
+  const m = createMissions({ orchestrator: { run: async () => ({}) }, approvals: { begin() {}, end() {}, granted: () => [] }, startTask: () => 't-x',
+    store: { read: () => null, write() {} }, saveMission: async () => {}, loadMissions: async () => [], setTimer: () => 0, clearTimer() {}, delay: () => 0, clearDelay() {} });
+  assert.equal(m.stop('voice'), false, 'stop by voice with nothing running does nothing (the chat gets the words)');
+  assert.equal(m.stop('you'), false);
+  assert.equal(m.current(), null); assert.equal(m.awaitingApproval(), false); assert.equal(m.liveText(), ''); assert.deepEqual(m.news(), []);
+  m.setAwaiting(true); assert.equal(m.awaitingApproval(), false, 'a stray awaiting flag means nothing without a mission');
 }
 
 console.log('mission tests: passed');

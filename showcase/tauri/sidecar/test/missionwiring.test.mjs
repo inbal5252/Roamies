@@ -73,6 +73,7 @@ assert.match(src, /voiceAsks\.add\(id, \(v\) => \{[^\n]*\}, byVoice, missionInfo
 // finding 3: start_mission sees only the user's words (typed this turn, or what Gemini Live heard), reset every turn
 assert.match(src, /createMissionTools\(\{ missions, [^\n]*words: \(\) => turnWords \|\| turnHeard,/);
 assert.match(src, /turnWords = news \|\| intro[^\n]*\n\s+turnHeard = '';/);
+assert.match(src, /liveTokens: \(id\) => \{[^]*createTokenCarry\(\)[^]*agents\.list\(\)\.filter\(\(a\) => a\.mission\?\.id === id\)/, 'live tokens go through the per-mission carry');
 // ---- through the real approvals: timeout and abort mean no; skipAllow never answers a classed or `always` ask
 {
   const hang = adapter(() => new Promise(() => {}));

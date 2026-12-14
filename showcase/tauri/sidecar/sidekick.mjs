@@ -85,7 +85,7 @@ import { startTask, finishTask, setCurrentTask, logCurrent, logEvent, taskStatus
 import { checkHealth, summarizeTasks } from './health.mjs';
 import { createMissionApprovals } from './approvals.mjs';
 import { createOrchestrator } from './orchestrator.mjs';
-import { createMissions, deliveryText, isMissionStop } from './mission.mjs';
+import { createMissions, createTokenCarry, deliveryText, isMissionStop } from './mission.mjs';
 import * as workspaces from './workspaces.mjs';
 
 console.log = console.info = (...a) => console.error(...a);
@@ -847,9 +847,15 @@ function deliverMission(state) {
     else speakLine(`The mission ended (${state.status}). ${state.outcome?.summary ?? state.stopReason ?? ''}`.slice(0, 400), 'concerned');
   } catch (e) { logLine('mission_deliver', { error: String(e?.message ?? e) }); }
 }
+const tokenCarries = new Map(); // mission id -> createTokenCarry()
 const missions = createMissions({
   orchestrator, approvals, startTask, logEvent, finishTask, deliver: deliverMission,
-  liveTokens: (id) => { let i = 0, o = 0; for (const a of agents.list()) if (a.mission?.id === id) { i += a.tokens?.in || 0; o += a.tokens?.out || 0; } return { in: i, out: o }; },
+  // Per mission, a carry keeps the count from dropping when a reworked agent's own counter restarts (agents.mjs resets it on continue).
+  liveTokens: (id) => {
+    let c = tokenCarries.get(id);
+    if (!c) { c = createTokenCarry(); tokenCarries.set(id, c); if (tokenCarries.size > 4) tokenCarries.delete(tokenCarries.keys().next().value); }
+    return c(agents.list().filter((a) => a.mission?.id === id).map((a) => ({ id: a.id, in: a.tokens?.in, out: a.tokens?.out })));
+  },
 });
 const missionLine = () => { try { const t = missions.liveText(); return t ? `- ${t}\n` : ''; } catch { return ''; } };
 // Voice: "stop the mission" (the whole utterance) stops it; anything else carries on as normal.

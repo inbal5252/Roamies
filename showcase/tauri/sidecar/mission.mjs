@@ -37,6 +37,27 @@ export function isMissionStop(text) {
   return STOP_PHRASES.has(t.trim());
 }
 
+// ---- token counting that never goes down. agents.mjs resets an agent's counters when it is continued (a rework), so the raw
+// sum of the agents' tokens can drop. createTokenCarry() keeps, per agent, the last reading and a carry: when a reading is
+// lower than the last one, the last is added to the carry. total(list) takes [{id, in, out}] (one mission's agents) and
+// returns { in, out } that only ever grows (an agent that vanishes from the list keeps counting at its last reading).
+// Planner calls are not counted (brain.oneShot returns no usage).
+export function createTokenCarry() {
+  const seen = new Map(); // agent id -> { last: {in,out}, carry: {in,out} }
+  return (list = []) => {
+    for (const a of Array.isArray(list) ? list : []) {
+      const id = String(a?.id ?? ''); if (!id) continue;
+      const now = { in: Number(a.in) || 0, out: Number(a.out) || 0 };
+      const e = seen.get(id) ?? { last: { in: 0, out: 0 }, carry: { in: 0, out: 0 } };
+      for (const k of ['in', 'out']) { if (now[k] < e.last[k]) e.carry[k] += e.last[k]; e.last[k] = now[k]; }
+      seen.set(id, e);
+    }
+    let i = 0, o = 0;
+    for (const e of seen.values()) { i += e.last.in + e.carry.in; o += e.last.out + e.carry.out; }
+    return { in: i, out: o };
+  };
+}
+
 // ---- the final result as a system turn for the chat (so it is spoken in character). Facts only: the status, the
 // orchestrator's own summary, and folders. Nothing the mission agents wrote (reports, reviewer notes) is passed on.
 const END_WORDS = {
