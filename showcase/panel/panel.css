@@ -462,6 +462,10 @@ body .px::before { clip-path: none; border-radius: calc(var(--radius) - 1px); co
 .quick button { font-size: var(--t-small); gap: 6px; }
 .quick button:disabled { color: var(--ink-3); cursor: default; }
 .quick button svg { width: 14px; }
+.quick .cam.on { color: var(--danger); }
+.cam-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--danger); animation: cam-pulse 1.6s ease-in-out infinite; }
+@keyframes cam-pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .cam-dot { animation: none; } }
 .pane > .feed { display: flex; flex: 1 0 160px; flex-direction: column; gap: 8px; min-height: 0; }
 #activity { overflow-y: auto; grid-auto-rows: max-content; color: var(--accent); }
 #activity .item { border-bottom-style: solid; min-height: 38px; grid-template-columns: 18px minmax(0,1fr) auto; gap: 10px; }

@@ -694,3 +694,8 @@ export function checkMcpCall({ name, annotations } = {}) {
   if (a.readOnlyHint === true) return verdict(SAFE);
   return { ...verdict(ASK, "The server doesn't say it only reads."), always: false };
 }
+
+/** The camera (`look`): SAFE only while the user has switched it on with the button; otherwise BLOCK, with what to tell them. */
+export function checkCamera(on) {
+  return on ? verdict(SAFE) : verdict(BLOCK, 'The camera is off. Ask the user to press the camera button (in the panel or on the floating Roamie), then try `look` again.');
+}

@@ -11,6 +11,7 @@ const appOf = (t) => { t = String(t ?? '').trim(); return !t || t === 'screen' |
 export function describe(name, args = {}) {
   switch (name) {
     case 'take_screenshot': { const a = appOf(args.target); return a ? [`Looking at ${a}`, `Looked at ${a}`] : ['Looking at your screen', 'Looked at your screen']; }
+    case 'look': return ['Looking through the camera', 'Looked through the camera'];
     case 'list_windows': return ['Checking your windows', 'Checked your windows'];
     case 'read_window': { const a = appOf(args.target); return a ? [`Reading ${a}`, `Read ${a}`] : ['Reading a window', 'Read a window']; }
     case 'act_in_app': { const a = appOf(args.target); return a ? [`Working in ${a}`, `Worked in ${a}`] : ['Working in an app', 'Worked in an app']; }

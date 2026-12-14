@@ -1,6 +1,6 @@
 // The safety rules: what runs on its own, what needs a yes, what never runs. Run: npm test
 import assert from 'node:assert/strict';
-import { ASK, BLOCK, SAFE, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
+import { ASK, BLOCK, SAFE, checkCamera, checkDrawAction, checkLink, checkOpen, checkRead, checkUrl, checkWrite, classifyCommand, isPrivateAddress, isYes, splitCommand } from '../safety.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import nodePath from 'node:path';
@@ -842,3 +842,8 @@ console.log('safety loophole tests: passed');
   assert.equal(checkWrite('/etc/hosts', h, { exists: () => true }).level, BLOCK, 'system path still blocked to write');
   console.log('loosened defaults tests: passed');
 }
+
+// The camera: `look` is SAFE only while the user has switched it on; off, it's refused with what to tell them.
+assert.equal(checkCamera(true).level, SAFE, 'look works while the camera is on');
+assert.equal(checkCamera(false).level, BLOCK, 'look is refused while the camera is off');
+assert.match(checkCamera(false).reason, /camera button/, 'and says to press the camera button');
