@@ -1,5 +1,6 @@
 import { providerRegistry } from '@kenkaiiii/gg-ai';
-import { getModelsForProvider, setProviderCatalog } from '@kenkaiiii/gg-core';
+import { getAuthStorageKeys, getModelsForProvider, registerRuntimeModels, setProviderCatalog } from '@kenkaiiii/gg-core';
+import { LIVE_MODELS } from './geminilive.mjs';
 
 // GG 7 has the same Astra limits and billing as 6.3, but knows only the 6.2 ids. Remove this bridge with GG 8.
 const astra = 'gpt-6.3-astra';
@@ -45,3 +46,15 @@ export function updateModelPicks(config) {
     if (slots && typeof slots === 'object') for (const [key, spec] of Object.entries(slots)) slots[key] = replaceSpec(spec);
   }
 }
+
+// Gemini Live models (voice out, text in) aren't in GG's catalog, which lives in the external gg-* packages. They're added
+// as runtime models on the gemini provider, so the picker, the key check and the context budget treat them like any
+// other Gemini model; sidekick.mjs sends their turns over the Live socket instead (geminilive.mjs). No tools, no thinking levels.
+export function addLiveModels() {
+  const keys = getAuthStorageKeys('gemini', getModelsForProvider('gemini').find(m => !LIVE_MODELS.some(l => l.id === m.id))?.id);
+  registerRuntimeModels(LIVE_MODELS.map(m => ({
+    id: m.id, name: m.name, provider: 'gemini', contextWindow: 131072, maxOutputTokens: 8192,
+    supportsThinking: false, supportsImages: true, supportsVideo: false, costTier: 'low', authStorageKeys: keys,
+  })));
+}
+addLiveModels();
