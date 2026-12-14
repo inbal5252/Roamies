@@ -326,6 +326,47 @@ final class LegacyRecognizer: Recognizer {
     func cancel() { task?.cancel(); task = nil }
 }
 
+// Gemini Live mic mode ({"cmd":"pcm","on":true}): no recognition at all. A take's audio goes to the app as 16 kHz 16-bit mono
+// PCM, base64 in {"type":"pcm","data":…} lines of about 0.1 s, and {"type":"pcm_end","spoke":Bool} when the take ends (the keys
+// and hands-free pause logic are unchanged). The app streams it into the Live session, whose own detector finds the speech.
+// Every line is emitted through the main queue, so the order of chunks and the end is kept (append runs on the audio thread).
+final class PcmRecognizer: Recognizer {
+    private let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: true)!
+    private var converter: AVAudioConverter?
+    private var pending = Data()
+    private let lock = NSLock()
+    private let cb: RecognizerCallbacks
+    init(_ cb: RecognizerCallbacks) { self.cb = cb }
+
+    private func flushLocked() {
+        guard !pending.isEmpty else { return }
+        let b64 = pending.base64EncodedString()
+        pending = Data()
+        DispatchQueue.main.async { emit(["type": "pcm", "data": b64]) }
+    }
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock(); defer { lock.unlock() }
+        if converter == nil || converter?.inputFormat != buffer.format { converter = AVAudioConverter(from: buffer.format, to: target) }
+        guard let c = converter, buffer.format.sampleRate > 0 else { return }
+        let cap = AVAudioFrameCount(Double(buffer.frameLength) * 16000 / buffer.format.sampleRate) + 32
+        guard let out = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: cap) else { return }
+        var fed = false
+        var err: NSError?
+        c.convert(to: out, error: &err) { _, status in
+            if fed { status.pointee = .noDataNow; return nil }
+            fed = true; status.pointee = .haveData; return buffer
+        }
+        guard err == nil, out.frameLength > 0, let ch = out.int16ChannelData else { return }
+        pending.append(Data(bytes: ch[0], count: Int(out.frameLength) * 2))
+        if pending.count >= 3200 { flushLocked() }
+    }
+    func end() {
+        lock.lock(); flushLocked(); lock.unlock()
+        DispatchQueue.main.async { self.cb.onDone() }
+    }
+    func cancel() { lock.lock(); pending = Data(); lock.unlock() }
+}
+
 // Mutes the default output while you talk so music or videos don't drown you out (or end up in the
 // transcript), then puts it back. Only ever un-mutes what it muted itself.
 enum OutputMute {
@@ -652,6 +693,11 @@ final class Voice {
     // The keys already reading down when the chord went down: they can't be part of its shortcut (isShortcut).
     private var heldAtArm = Set<CGKeyCode>()
     private var engine: AVAudioEngine?
+    // Gemini Live mic mode (PcmRecognizer): set by {"cmd":"pcm"}; pcmTake is whether this take is one (wake takes never are).
+    var pcmMode = false
+    private var pcmTake = false
+    /// Whether anything has been said yet: words for dictation, a voice-level sound in PCM mode.
+    private var heardSomething: Bool { pcmTake ? voiceAt > listenAt + 0.05 : !best.isEmpty }
     // Kept across sessions (same mic, usually), so later takes start at the right boost.
     private let autoGain = AutoGain()
     private var rec: Recognizer?
@@ -865,8 +911,8 @@ final class Voice {
             if chord && !prevChord && !blocked { phase = .holding; releasedAt = nil; return }
             let quiet = now - max(heardAt, voiceAt)
             // Steady sound in the room (a fan, music) keeps the level up, so words that stopped coming end it too.
-            if !best.isEmpty && (quiet > Self.pauseEnds || now - heardAt > Self.wordsEnd) { end(quiet > Self.pauseEnds ? "pause" : "no new words"); finish() }
-            else if best.isEmpty && now - listenAt > nothingWait { end("nothing heard"); cancel() }
+            if heardSomething && (quiet > Self.pauseEnds || now - heardAt > Self.wordsEnd) { end(quiet > Self.pauseEnds ? "pause" : "no new words"); finish() }
+            else if !heardSomething && now - listenAt > nothingWait { end("nothing heard"); cancel() }
             else if now - listenAt > Self.maxSession { end("max length"); finish() }
         case .finishing:
             break
@@ -949,6 +995,20 @@ final class Voice {
         rec?.cancel(); rec = nil
         phase = .idle
         woke = false; wakeCooldownUntil = uptime() + Self.wakeCooldown
+        // Gemini Live mic mode: the words went out as audio; the app starts the answer on pcm_end. A circled area isn't sent
+        // along in this mode (it is dropped, as when nothing is said).
+        if pcmTake {
+            pcmTake = false
+            let spoke = voiceAt > listenAt + 0.05
+            reportEmpty = false
+            if spoke { wave.awaitAnswer() } else { wave.hide() }
+            ink.take { area in
+                if let file = area?["file"] as? String { try? FileManager.default.removeItem(atPath: file) }
+                emit(["type": "pcm_end", "spoke": spoke])
+                emit(["type": "state", "state": "idle"])
+            }
+            return
+        }
         let text = best.trimmingCharacters(in: .whitespacesAndNewlines)
         if text.isEmpty { wave.hide() } else { wave.awaitAnswer() }
         let empty = text.isEmpty && reportEmpty, spoke = voiceAt > listenAt + 0.05
@@ -983,6 +1043,7 @@ final class Voice {
         rec?.cancel(); rec = nil
         finishTimer?.invalidate(); finishTimer = nil
         phase = .idle
+        pcmTake = false
         woke = false; wakeCooldownUntil = uptime() + Self.wakeCooldown
         reportEmpty = false
         ink.clear()
@@ -1137,6 +1198,8 @@ final class Voice {
             },
             onError: { [weak self] err in guard let self, self.rec === mine else { return }; self.onError(err) }
         )
+        pcmTake = false
+        if pcmMode && phase != .wake { pcmTake = true; mine = PcmRecognizer(cb); log("speech: pcm (Gemini Live)"); return mine }
         let engine = takeEngine()
         if phase != .wake { // one line per take, not per wake window
             let shown = engine.locale?.identifier ?? (engine.analyzer ? "auto" : legacySpeechLocale()?.identifier ?? "auto")
@@ -1297,7 +1360,7 @@ final class Voice {
     private func onLevel(_ v: Double) {
         let now = uptime()
         if phase == .wake { if v > 0.2 { wakeLoud += min(0.2, now - wakeLevelAt) }; wakeLevelAt = now }
-        if v > 0.2 { voiceAt = now }
+        if v > 0.2 { voiceAt = now; if pcmTake { heardAt = now } }
         if phase == .holding || phase == .handsFree { wave.setLevel(v) }
         guard phase == .holding || phase == .handsFree, now - levelAt >= 0.05 else { return }
         levelAt = now
@@ -1673,6 +1736,8 @@ Thread.detachNewThread {
         // The listening pill beside the cursor: off while the notch capsule shows it instead.
         case "pill": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.wave.off = !on; if !on { voice.wave.hide() } } }
         case "wake": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.setWake(on) } }
+        // Gemini Live mic mode: takes send raw PCM (PcmRecognizer) instead of dictated text.
+        case "pcm": if let on = msg["on"] as? Bool { DispatchQueue.main.async { voice.pcmMode = on; log("pcm mode: \(on)") } }
         // The name after "Hey" (empty: Roamies). Only whether it's custom is logged, never the word.
         case "wake_name":
             let word = msg["word"] as? String ?? ""

@@ -2153,6 +2153,8 @@ fn handle_sidecar(app: &AppHandle, msg: Value) {
         // Whether any screen has a camera notch: the notch capsule is only offered then.
         Some("notch_screen") => to_sidecar(app, &json!({ "type": "notch_screen", "on": HAS_NOTCH.load(Ordering::SeqCst) })),
         // The panel's mic picker: ask for the list, and pass on the pick (an id from it, or "" for automatic).
+        // Gemini Live mic mode: the helper streams the mic as PCM instead of dictating (macOS helper only; the sidecar asks only there).
+        Some("voice_pcm_mode") => to_voice(app, &json!({ "cmd": "pcm", "on": msg.get("on").and_then(Value::as_bool) == Some(true) })),
         Some("voice_mics") => to_voice(app, &json!({ "cmd": "mics" })),
         Some("voice_mic") => to_voice(app, &json!({ "cmd": "mic", "id": msg.get("id").and_then(Value::as_str).unwrap_or("") })),
         Some("voice_config") => {
