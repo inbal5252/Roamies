@@ -72,6 +72,8 @@
       if (card) grown(card);
       const bar = Roamie.askBarRect?.();
       if (bar) grown(bar);
+      const cam = Roamie.cameraRect?.();
+      if (cam) grown(cam);
       for (const r of Roamie.homeRects?.() ?? []) grown(r);
       const capsule = Roamie.notchTakes?.() ? Roamie.notchRect?.() : null;
       if (capsule) grown(capsule);
@@ -587,6 +589,8 @@
       return;
     }
     if (m.kind === 'volume') { Roamie.voiceOut?.setVolume(m.v); if (Roamie.sfx) Roamie.sfx.volume = m.v; return; }
+    if (m.kind === 'camera') { Roamie.camera?.set(m.on); return; }
+    if (m.kind === 'camera_frame_request') { const data = Roamie.camera?.frame(); if (data) send({ type: 'camera_frame', data }); return; }
     if (held) { held.q.push(m); return; }
     if (m.kind === 'notch') { if (Roamie.notch) { Roamie.notch.enabled = !!m.on; if (m.style) Roamie.notch.style = m.style; if (!m.on) Roamie.notch.close(); else sendRoamieAway(); } return; }
     if (m.kind === 'sound') { if (Roamie.sfx) Roamie.sfx.enabled = m.on; return; }

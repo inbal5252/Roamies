@@ -205,7 +205,8 @@
     bad: 'M22 12a10 10 0 11-20 0 10 10 0 0120 0M12 7v6m0 4v.1',
     power: 'M12 2v9M7 5a9 9 0 1010 0',
     update: 'M20 5v6h-6M4 19v-6h6M20 11a8 8 0 00-15-3m-1 5a8 8 0 0015 3',
-    stop: 'M5 5h14v14H5z'
+    stop: 'M5 5h14v14H5z',
+    camera: 'M3 7h4l2-3h6l2 3h4v13H3zM12 17a4 4 0 100-8 4 4 0 000 8',
   };
   const icon = (name) => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -412,6 +413,10 @@
     invoke('sidecar_send', { msg: { type: 'panel_ask', id, text } })
       .catch(() => asked(id, 'Could not send your question. Try again.'));
   }
+  // The camera button: off at every start, on until pressed again or a quiet spell passes. The red dot and "on" show it.
+  const cameraButton = () => el('button', { type: 'button', className: `cam${state.camera ? ' on' : ''}`, 'data-k': 'camera', 'aria-pressed': String(!!state.camera),
+    title: state.camera ? 'Camera on: press to turn it off' : 'Turn the camera on so I can see', on: { click: () => send({ type: 'camera_toggle', on: !state.camera }) } },
+    icon('camera'), state.camera ? 'Camera on' : 'Camera', state.camera ? el('i', { className: 'cam-dot', 'aria-hidden': 'true' }) : null);
   function home() {
     const mac = state.os === 'mac', disabled = state.busy || !!pending;
     const quick = (name, label, id = name, away = true, off = false) =>
@@ -429,6 +434,7 @@
           (state.snap ?? mac) ? quick('snap', 'Ask about an area') : null,
           quick('list', 'Show list'),
           state.busy ? quick('stop', 'Stop', 'stop', false) : quick('plus', 'New chat', 'new', false, !state.canNew),
+          cameraButton(),
           mac ? null : quick('screen', `Show ${state.name}`, 'show'))),
       state.recentActivity === false ? null : recentList(),
       usageGroup(),

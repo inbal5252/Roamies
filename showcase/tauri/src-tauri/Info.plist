@@ -7,6 +7,8 @@
   <true/>
   <key>NSMicrophoneUsageDescription</key>
   <string>Roamies listens while you hold your talk shortcut.</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Roamies looks through your camera only while you have switched it on.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>Roamies turns what you say into text, on your Mac.</string>
   <key>NSDesktopFolderUsageDescription</key>

@@ -1,0 +1,48 @@
+// The camera on demand: a button (panel or floating UI) turns it on, the `look` tool sees through it, and it turns
+// itself off after a quiet spell. Off at every start. The page holding the stream (roamies/camera.js) sends a JPEG
+// frame when asked; the latest one lives in memory only, is dropped when the camera goes off, and is never written to disk.
+
+// How long the camera stays on with no use of `look` (and no press of the button) before it switches itself off.
+export const CAMERA_IDLE_MS = 5 * 60 * 1000;
+// How long `look` waits for the page to answer a frame request.
+export const CAMERA_FRAME_WAIT_MS = 4000;
+
+export function createCamera({ ui = () => {}, changed = () => {}, idleMs = CAMERA_IDLE_MS, waitMs = CAMERA_FRAME_WAIT_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  let on = false, timer = null, frame = null, wanted = null;
+  const arm = () => { clearTimer(timer); timer = setTimer(() => set(false, 'idle'), idleMs); timer?.unref?.(); };
+  const set = (next, why = 'button') => {
+    next = !!next;
+    if (next === on) { if (on) arm(); return on; }
+    on = next;
+    clearTimer(timer); timer = null;
+    if (on) arm();
+    else { frame = null; if (wanted) { wanted.done(null); wanted = null; } }
+    ui({ kind: 'camera', on, why });
+    changed(on, why);
+    return on;
+  };
+  return {
+    get on() { return on; },
+    set, toggle: () => set(!on),
+    // A frame from the page: base64 JPEG. Ignored when the camera is off.
+    frame(data) {
+      if (!on || typeof data !== 'string' || !data) return;
+      frame = data;
+      if (wanted) { wanted.done(data); wanted = null; }
+    },
+    // The newest frame as an image block, asking the page for a fresh one first. Null when it never arrives.
+    async look() {
+      if (!on) return null;
+      arm(); // using it counts as activity
+      if (wanted) return wanted.promise;
+      let done;
+      const promise = new Promise((r) => { done = r; });
+      const t = setTimer(() => { if (wanted?.promise === promise) { wanted = null; done(frame); } }, waitMs);
+      t?.unref?.();
+      wanted = { promise, done: (d) => { clearTimer(t); done(d); } };
+      ui({ kind: 'camera_frame_request' });
+      const data = await promise;
+      return data ? { type: 'image', mediaType: 'image/jpeg', data } : null;
+    },
+  };
+}
