@@ -424,7 +424,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
     else if (m.t === 'ask' && a.mission && config.missionAsk) {
       // A mission's ask goes to the mission's own approvals (never auto-yes here, never the news desk).
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
-      a.state = 'waiting'; a.told = true; a.ask = { id: m.id, question: one(m.question, 300) };
+      a.state = 'waiting'; a.waitSince = now(); a.told = true; a.ask = { id: m.id, question: one(m.question, 300) };
       const ctl = new AbortController(); p.askAbort = ctl;
       saveState(a); tell('update', a);
       Promise.resolve().then(() => config.missionAsk(a, { question: String(m.question ?? ''), always: !!m.always }, ctl.signal)).then((v) => !!v, () => false)
@@ -435,7 +435,7 @@ export function createAgents({ fork, ui, config, root, userName = 'The user', ru
       if (p.child.connected) p.child.send({ t: 'reply', id: m.id, value: true });
     } else if (m.t === 'ask') {
       if (a.state === 'working') { a.workMs += now() - a.workFrom; a.workFrom = null; }
-      a.state = 'waiting'; a.told = false; a.ask = { id: m.id, question: one(m.question, 300) };
+      a.state = 'waiting'; a.waitSince = now(); a.told = false; a.ask = { id: m.id, question: one(m.question, 300) };
       tell('ask', a); saveState(a);
     } else if (m.t === 'ask_cancel') { if (a.ask?.id === m.id) resume(a); }
     else if (m.t === 'creds') {
