@@ -8,7 +8,7 @@ import { CONFIG_PATH, DATA_DIR, ROAMIES_DIR } from './datadir.mjs';
 import { ApiChat, chatHistory, LOAD_TOOLS } from './chat.mjs';
 import { updateModelPicks } from './models.mjs';
 import { ClaudeCodeAgent, claudeCodeInstaller, closeSpare } from './claudecode.mjs';
-import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, redactArgs } from './safety.mjs';
+import { SAFE, checkDrawAction, checkLink, checkMcpCall, checkOpen, checkRead, checkWrite, isYes, migrateSafetyDefaults, redactArgs } from './safety.mjs';
 import { agentsRoot, createAgents, holdAfterLaunch, newsDesk, wantsAgent } from './agents.mjs';
 import { agentEvents, stallWatch } from './agentstream.mjs';
 import { CATALOG_PROVIDERS, createCatalogs } from './catalogs.mjs';
@@ -37,6 +37,7 @@ import { cleanWakeName, wakeName } from './wakename.mjs';
 import { KEY_NAME as SYNC_KEY, MIN_PASSPHRASE, checkFolder, folderReady, merge as syncMerge, newDevice, prepareFolder, readRemotes, suggestFolders, tooMuchGone, writeOwn } from './sync.mjs';
 import { EMOTES, EchoFilter, ReplyStream, ThinkFilter } from './reply.mjs';
 import { downloadModel, isReady, modelDir, sizeLabel, totalBytes } from './voicemodel.mjs';
+import { createVoiceAsks } from './voiceallow.mjs';
 import { copyText, createTools, expand, fitImage, formatWindows, imageBlock, oneYesNoAtATime, winOpen } from './tools.mjs';
 import { describeMarks } from './marks.mjs';
 import { faviconFor, LIMITS } from './draw.mjs';
@@ -209,11 +210,16 @@ const MODEL_DIR = modelDir();
 const voiceModel = { status: !NEEDS_MODEL || isReady(MODEL_DIR) ? 'ready' : 'missing', done: 0, total: totalBytes(), error: null };
 const voiceReady = () => voiceModel.status === 'ready';
 let config = { ...DEFAULTS };
+let migratedSafety = false;
 let diagnosing = false; // a diagnostics file is being made (diagnostics.mjs)
 let shellInfo = null; // resolves the shell's reply to it: screens, tray, panel, helpers, permissions, microphones
 {
   const saved = readJson(CONFIG_PATH, { backup: true }); // an unreadable file is set aside, never overwritten
-  if (saved && typeof saved === 'object' && !Array.isArray(saved)) config = { ...DEFAULTS, ...saved };
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    const m = migrateSafetyDefaults(saved); // once: old "off" for file edits and Allow prompts becomes the new default (on)
+    config = { ...DEFAULTS, ...m.config };
+    migratedSafety = m.changed;
+  } else config.safetyDefaultsV2 = true; // a new install already has the new defaults
   // Before voices were per look: the one picked becomes the current look's.
   for (const [one, each] of [['geminiVoice', 'geminiVoices'], ['studioVoice', 'studioVoices']]) {
     if (!(one in config)) continue;
@@ -227,6 +233,7 @@ let routed = null, defaultPick = null;
 let turnWords = ''; // what they said this turn, verbatim: attached to every handoff (route, agents)
 const savedConfig = () => ({ ...config, ...userDefault(config, routed, defaultPick) });
 const saveConfig = () => writeJson(CONFIG_PATH, savedConfig(), { backup: true });
+if (migratedSafety) saveConfig(); // keep the marker, so a later "off" is never switched back on
 
 // ---------- spoken replies (Fish Audio, Gemini or VoiceStudio) ----------
 // The key is the user's own: in the Keychain (macOS), DPAPI-encrypted (Windows) or the desktop's keyring (Linux),
@@ -1767,6 +1774,7 @@ const stallMessage = () => `${PROVIDER_LABELS[config.provider] ?? 'The AI'} stop
 // ---------- asking the user (input bubble in the overlay) ----------
 let askSeq = 0;
 const pending = new Map();
+const voiceAsks = createVoiceAsks(); // which pending prompts the user's own voice may answer (voiceallow.mjs)
 let askQueued = null;
 function ask(opts, signal) {
   askQueued ??= oneYesNoAtATime(showAsk);
@@ -1777,11 +1785,16 @@ function showAsk(opts, signal) {
   const to = onboarding ? ob : ui;
   // The setup guide has no buttons: its answer box takes a typed y.
   if (onboarding && opts.choices) opts = { ...opts, placeholder: `${opts.placeholder} Type y to allow.` };
+  // A connection's tool that sends, deletes or pays always asks: it can be answered by saying yes or no out loud.
+  const byVoice = !!opts.always && !!opts.choices && !onboarding;
+  if (byVoice) opts = { ...opts, placeholder: `${opts.placeholder} You can also say "yes" to allow or "no" to cancel.` };
   to({ kind: 'ask', id, ...opts });
+  if (byVoice && config.replies === 'voice') speakLine('I need your okay before I do that. Say yes to allow it, or no to cancel.', 'concerned');
   return new Promise((resolve) => {
     pending.set(id, resolve);
+    voiceAsks.add(id, (v) => { to({ kind: 'cancel_ask', id }); pending.delete(id); resolve(v); }, byVoice);
     // Another route finished first (e.g. the OAuth callback server): close the input bubble.
-    signal?.addEventListener('abort', () => { pending.delete(id); to({ kind: 'cancel_ask', id }); resolve(null); }, { once: true });
+    signal?.addEventListener('abort', () => { pending.delete(id); voiceAsks.drop(id); to({ kind: 'cancel_ask', id }); resolve(null); }, { once: true });
   });
 }
 
@@ -2507,6 +2520,8 @@ function onVoice(m) {
     live.heard = true; live.waiting = false;
     if (!live.on && wantsLive(m.text)) startLive('asked');
     else if (live.on && saysGoodbye(m.text)) live.ending = true;
+    // A plain yes or no to a pending "always ask" prompt answers it, and is not sent on as a new request.
+    if (!m.area && voiceAsks.answer(m.text)) return;
     onSpoken(m.text.trim(), m.area);
   }
   else if (m.type === 'voice_state' && m.state === 'idle' && snap?.waitingVoice) snap.waitingVoice = false;
@@ -2889,7 +2904,7 @@ async function onSpoken(text, area) {
 function takeSnap() {
   if (!snap || Date.now() - snap.at > 120_000) { snap = null; return null; }
   const s = snap; snap = null;
-  for (const [id, resolve] of pending) { ui({ kind: 'cancel_ask', id }); resolve(null); pending.delete(id); }
+  for (const [id, resolve] of pending) { ui({ kind: 'cancel_ask', id }); resolve(null); pending.delete(id); voiceAsks.drop(id); }
   return s.image;
 }
 
@@ -3066,7 +3081,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     addServer({ label: m.label.slice(0, 200), baseUrl: m.baseUrl.slice(0, 500), key: typeof m.key === 'string' ? m.key.trim().slice(0, 1000) : '', images: m.images === true }).catch((e) => console.error('add server', e));
   } else if (m.type === 'panel_fishvoice' && typeof m.id === 'string') setFishVoice(m.id.slice(0, 300));
   else if ((m.type === 'panel_fishkey' || m.type === 'panel_geminikey') && typeof m.key === 'string') voiceKeyLogin({ provider: m.type === 'panel_geminikey' ? 'gemini' : 'fish', given: m.key.slice(0, 1000), note: panelNote }).catch((e) => console.error('voice key', e));
-  else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); }
+  else if (m.type === 'answer') { pending.get(m.id)?.(m.text ?? null); pending.delete(m.id); voiceAsks.drop(m.id); }
   else if (m.type === 'ui_ready') {
     retired.then((notes) => { if (notes.length) { retired = Promise.resolve([]); say(`${notes.join(' ')} Do it on the Model page in ${PANEL}.`, 'concerned'); } });
     ui({ kind: 'sound', on: config.sound });
